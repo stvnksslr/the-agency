@@ -1,0 +1,28 @@
+GIMP Palette
+Name: The Agency — Lost Property
+Columns: 4
+# sRGB starter swatches. Use cloth for the investigator and reserve evidence red for the contradiction.
+  8  15  24   Waterfront / Night
+ 22  50  59   Waterfront / Harbor
+ 52  87 102   Waterfront / Slate
+118 172 192   Waterfront / Window
+ 16  29  33   Ceramic / Joint
+ 32  62  62   Ceramic / Bottle
+ 66  96 101   Ceramic / Glaze
+151 129 102   Ceramic / Plaster
+ 16  15  27   Uniform / Hair
+ 14  29  45   Uniform / Raincoat
+ 27  53  68   Uniform / Lit fold
+ 65  96 112   Uniform / Wet edge
+ 81  41  42   Brass / Patina
+178 118  55   Brass / Brass
+243 182  84   Brass / Filament
+255 226 162   Brass / Dial
+ 56  29  34   Cloth / Seam
+218 128  42   Cloth / Scarf
+212 170 115   Cloth / Webbing
+242 204 132   Cloth / Stitch
+ 80  21  37   Evidence / Underside
+161  25  39   Evidence / Fold
+238  52  43   Evidence / Vermilion
+255 151 112   Evidence / Fray

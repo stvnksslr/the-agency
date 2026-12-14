@@ -1,0 +1,3 @@
+[tasks.dev]
+description = "Run The Agency • Negative Space"
+run = "cargo run --locked --"

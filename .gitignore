@@ -1,0 +1,7 @@
+/target/
+/captures/
+/dist/
+/camera-study/target/
+/camera-study/captures/
+__pycache__/
+.DS_Store

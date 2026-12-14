@@ -1,0 +1,21 @@
+[package]
+name = "the-agency"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+agency-camera-study = { path = "camera-study" }
+bevy = { version = "=0.20.1", default-features = false, features = ["2d", "bevy_pbr", "bevy_audio", "png"] }
+ab_glyph = "0.2.32"
+
+[profile.dev]
+opt-level = 1
+debug = 0
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+strip = true
+opt-level = 2
