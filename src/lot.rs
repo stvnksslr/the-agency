@@ -1,9 +1,18 @@
 //! Rain outside Bracken House. Floor lighting and road paint live in the texture so
 //! that they stay registered to the pavement throughout the arrival.
-use crate::{art::*, game::DOOR, sedan, shot::LOT};
+use crate::{
+    art::*,
+    game::{DOOR, PARKED},
+    sedan,
+    shot::LOT,
+};
 use agency_camera_study::{hall::Set, ink::*};
 use bevy::prelude::*;
 use std::f32::consts::FRAC_PI_2;
+
+pub const BRIDGE_END: f32 = 22.;
+pub const BRIDGE_HALF: f32 = 2.;
+pub const PORTAL: f32 = BRIDGE_END - 2.42;
 
 fn road() -> Plate {
     // The wall sits at z = 0. The camera looks down from +Z.
@@ -104,10 +113,188 @@ fn road() -> Plate {
                     );
                 }
             }
+            if u > 7. && (z - PARKED.y).abs() < BRIDGE_HALF {
+                c = approach(c, u, z, x, y);
+            }
             p.dot(x, y, c);
         }
     }
     p
+}
+
+// Follow the tyre tracks across the joint between the quay and the bridge.
+fn approach(base: Ink, u: f32, z: f32, x: i32, y: i32) -> Ink {
+    let lane = (z - PARKED.y).abs();
+    let shine = hash(x / 8, y) % 19;
+    let wet = hash(x / 13, y / 3) % 9;
+    let track = (lane - 0.86).abs() < 0.206;
+    let mut road = shade(
+        if track { 0x101d2b } else { 0x192a38 },
+        hash(x / 2, y) % 9 - 4,
+    );
+    if (lane - 1.61).abs() < 0.05 && wet != 2 {
+        road = 0xb5834c;
+    }
+    if x % 132 < 2 && u > 12. {
+        road = 0x071023;
+    }
+    if shine < 7 && wet < 6 {
+        let strength = if track { 0.24 } else { 0.35 };
+        road = mix(road, 0x568397, strength);
+    }
+    let glow = (1. - (u - 9.66).abs() / 1.44).max(0.) * (1. - lane / 2.32);
+    if wet > 2 && shine < 11 {
+        road = mix(road, 0xffbf71, glow * 0.63);
+    }
+    if u > BRIDGE_END - 7. {
+        let pool = (1. - (u - (BRIDGE_END - 2.8)).abs() / 4.2).max(0.);
+        let reflect = (1. - (lane - 1.51).abs() / 0.625).max(0.);
+        road = mix(
+            road,
+            0xff9947,
+            pool * reflect * if wet > 5 && shine < 10 { 0.65 } else { 0.1 },
+        );
+        road = mix(road, VOID, ((u - BRIDGE_END + 2.46) / 2.52).max(0.));
+    }
+    mix(base, road, ((u - 7.) / 4.4).clamp(0., 1.))
+}
+
+// The road on the far bank passes through a brick viaduct. The cutout
+// leaves room to see the recessed masonry and the lights inside the arch.
+fn viaduct(set: &mut Set) {
+    let end = LOT + BRIDGE_END;
+    let lane = PARKED.y;
+    let mut brick = Plate::new(220, 146, 0);
+    for y in 0..brick.h {
+        for x in 0..brick.w {
+            let dx = (x as f32 - 109.5).abs();
+            let r = vec2(dx, ((83 - y) as f32 * 1.54).max(0.)).length();
+            if r < 60. {
+                continue;
+            }
+            let row = y / 6;
+            let u = x + (row % 2) * 7;
+            let face = if r < 69. {
+                if !(62.0..67.).contains(&r) {
+                    0x516072
+                } else {
+                    0x344355
+                }
+            } else if y % 6 == 0 || u % 14 == 0 {
+                0x111922
+            } else {
+                shade(0x242736, hash(u / 14, row) % 10 - 5)
+            };
+            let glow = 1. - vec2(dx - 76., y as f32 - 72.).length() / 36.;
+            brick.dot(x, y, mix(face, 0xff8833, glow.max(0.) * 0.34));
+        }
+    }
+    let angle = Quat::from_rotation_y(-FRAC_PI_2);
+    set.panel(brick, [LOT + PORTAL, 1.64, lane], [7.04, 4.67], angle);
+    set.trim(
+        [end - 1.2, 3.822, lane],
+        [2.61, 0.347, 7.33],
+        0x131e29,
+        0x475368,
+    );
+    set.block([end - 0.13, 1.74, lane], [0.23, 3.91, 6.9], 0x060c16);
+    set.trim(
+        [end - 0.67, 0.32, lane],
+        [1.18, 1.923, 17.09],
+        0x141e2b,
+        0x354151,
+    );
+    let mut depth = Plate::new(104, 92, 0x060c16);
+    for i in [41, 28, 18, 12, 8] {
+        let fade = i as f32 / 41.;
+        for side in [-1, 1] {
+            let x = 52 + side * i;
+            depth.rect(
+                x,
+                51 - i / 7,
+                1 + i / 16,
+                1 + i / 13,
+                mix(0x553422, 0xe98643, fade),
+            );
+            depth.line(52, 53, x, 53 + i / 2, mix(0x0d1320, 0x3b3331, fade));
+            depth.line(x, 53 + i / 2, x, 53 - i / 3, 0x18202a);
+        }
+        depth.rect(
+            52 - i / 7,
+            53 - i * 3 / 4,
+            i / 3,
+            1,
+            mix(0x263341, 0x93765c, fade),
+        );
+    }
+    set.panel(depth, [end - 1.271, 1.766, lane], [3.966, 3.54], angle);
+    for side in [-1., 1.] {
+        let z = lane + side * 2.438;
+        set.block(
+            [end - 1.204, 1.51, lane + side * 2.746],
+            [2.39, 4.27, 1.539],
+            0x101a2b,
+        );
+        set.trim(
+            [end - 2.444, 0.046, z],
+            [0.465, 1.447, 0.64],
+            0x152331,
+            0x4b505d,
+        );
+        set.block([end - 2.55, 1.684, z], [0.18, 0.443, 0.17], 0xffcc78);
+        crate::light::halo(set, [end - 2.69, 1.685, z], 1.203, 0xff8638, 0.58, true);
+        for n in 0..3 {
+            set.block(
+                [end - 2.138 + n as f32 * 0.77, 1.65, lane + side * 1.953],
+                [0.176, 0.086, 0.039],
+                0xa46644,
+            );
+        }
+    }
+}
+
+fn bridge(set: &mut Set, flat: Quat) {
+    viaduct(set);
+    let len = BRIDGE_END - 12.;
+    let mid = LOT + 12. + len * 0.5;
+    let mut deck = Plate::new((len * 48.) as i32, (BRIDGE_HALF * 96.) as i32, VOID);
+    for y in 0..deck.h {
+        for x in 0..deck.w {
+            let z = PARKED.y - BRIDGE_HALF + y as f32 / 48.;
+            deck.dot(
+                x,
+                y,
+                approach(0, 12. + x as f32 / 48., z, x + 1152, (z * 48.) as i32),
+            );
+        }
+    }
+    let (e, _) = set.panel(deck, [mid, 0., PARKED.y], [len, BRIDGE_HALF * 2.], flat);
+    set.commands.entity(e).insert(crate::light::Exposure(0.84));
+    set.block(
+        [mid, -0.327, PARKED.y],
+        [len, 0.65, BRIDGE_HALF * 2.],
+        0x111a28,
+    );
+
+    // The wide shot looks down past the sea walls and under the landings.
+    let mut sea = Plate::new(1104, 420, 0);
+    for y in 0..sea.h {
+        for x in 0..sea.w {
+            let v = hash(x / 8, y);
+            let mut c = shade(0x0c1927, hash(x / 13, y / 3) % 7 - 3 + v % 8 - 4);
+            if v % 9 == 0 {
+                let lamp = hash(x / 61 + 1, y / 54);
+                c = mix(
+                    c,
+                    if lamp % 7 == 2 { 0xe58644 } else { 0x638295 },
+                    (lamp % 12) as f32 / 42.,
+                );
+            }
+            sea.dot(x, y, c);
+        }
+    }
+    let (e, _) = set.panel(sea, [LOT, -0.64, 4.], [66., 22.], flat);
+    set.commands.entity(e).insert(crate::light::Exposure(1.6));
 }
 
 fn brick() -> Plate {
@@ -368,6 +555,7 @@ pub fn build(mut set: Set<'_, '_, '_>) {
     set.group = Some(street);
     let (e, _) = set.panel(road(), [LOT, 0., 6.5], [24., 13.], flat);
     set.commands.entity(e).insert(crate::light::Exposure(0.84));
+    bridge(&mut set, flat);
     set.group = Some(crate::architecture::Wall::Facade.root(set.commands));
     skyline(&mut set);
     let (e, _) = set.panel(brick(), [LOT, 7.5, 0.], [24., 15.], front);
@@ -403,7 +591,9 @@ pub fn build(mut set: Set<'_, '_, '_>) {
                 2 | 6 | 11 | 13 | 14 | 16 | 18 | 23 | 26 | 30 | 33 | 38 | 39
             );
             let x = LOT + x;
-            set.trim([x, y, 0.077], [1.99, 2.59, 0.145], 0x211f2a, 0x776052);
+            // The sill and lintel cap this recess. A single jamb keeps
+            // the thin edge stable as the camera turns during the pullback.
+            set.block([x, y, 0.077], [1.99, 2.59, 0.145], 0x211f2a);
             set.panel(sash(seed, warm), [x, y, 0.16], [1.73, 2.44], front);
             set.trim([x, y - 1.30, 0.17], [2.12, 0.13, 0.38], 0x263844, 0x627178);
             set.trim([x, y + 1.32, 0.14], [2.07, 0.18, 0.32], 0x493c3b, 0x88705b);
@@ -520,7 +710,7 @@ pub fn build(mut set: Set<'_, '_, '_>) {
         [0.76, 0.76],
         front,
     );
-    for x in [-7.45, -4.65, -1.85, 0.95, 3.75, 6.55] {
+    for x in [-8.20, -5.40, -2.60, 0.20, 3.00, 5.80] {
         set.trim(
             [LOT + x, 0.342, 9.19],
             [0.18, 0.684, 0.18],

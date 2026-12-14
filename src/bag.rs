@@ -26,7 +26,7 @@ impl Item {
     pub fn description(self) -> &'static str {
         match self {
             Self::Sidearm => {
-                "Standard issue. Hold right mouse to aim over your shoulder. Left click or Space fires in either view."
+                "Hold right mouse or toggle Q to aim. While aiming, left click or press Space to fire."
             }
             Self::Tonic => "One dose. Restores two points of health, up to three.",
             Self::Film => {

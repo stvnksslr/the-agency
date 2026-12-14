@@ -10,11 +10,33 @@ use crate::{
     shot,
 };
 use agency_camera_study::{hall::Set, ink::*};
-use bevy::{camera::visibility::NoFrustumCulling, prelude::*};
+use bevy::{
+    camera::visibility::NoFrustumCulling,
+    image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor},
+    prelude::*,
+};
 use pose::Pose;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-pub const STANDING: f32 = 6.62;
+/// The walk sprite and the articulated coat trade pixels while the lens
+/// pulls clear. Each sample belongs to exactly one drawing.
+pub fn handoff(g: &Game) -> f32 {
+    if g.scene != Scene::Arrival {
+        return 1.;
+    }
+    (16. * ease(g.age, 6.61, 6.993)).round() / 16.
+}
+
+pub fn reveal_walk(p: &mut Plate, center: Vec2, coverage: f32) {
+    let corner = center.round().as_ivec2() - ivec2(p.w, p.h) / 2;
+    for y in 0..p.h {
+        for x in 0..p.w {
+            if threshold(corner.x + x, corner.y + y) >= coverage {
+                p.dot(x, y, 0);
+            }
+        }
+    }
+}
 const NAVY: Ink = 0x0f2030;
 const WOOL: Ink = 0x1d394b;
 const FOLD: Ink = 0x2c5161;
@@ -31,10 +53,36 @@ pub(super) fn build(set: &mut Set, root: Entity) {
     set.group = Some(root);
     let mut initial = Skin::default();
     initial.face([Vec3::ZERO; 4], VOID);
-    let id = initial.attach(set, AlphaMode::Opaque);
-    set.commands
-        .entity(id)
-        .insert((Driver, NoFrustumCulling, Visibility::Hidden));
+    let mut mask = Plate::new(4, 4, 0xffffff).image();
+    let bytes = mask.data.as_mut().unwrap();
+    for i in 0..16 {
+        bytes[4 * i + 3] = (255. * threshold(i as i32 % 4, i as i32 / 4)).round() as u8;
+    }
+    mask.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        ..ImageSamplerDescriptor::nearest()
+    });
+    let material = set.materials.add(StandardMaterial {
+        unlit: true,
+        cull_mode: None,
+        alpha_mode: AlphaMode::Mask(0.),
+        base_color_texture: Some(set.images.add(mask)),
+        ..default()
+    });
+    set.commands.spawn((
+        Driver,
+        NoFrustumCulling,
+        Visibility::Hidden,
+        ChildOf(root),
+        Transform::default(),
+        Mesh3d(
+            set.meshes
+                .add(initial.screen_mesh(None::<fn(Vec3) -> Vec2>)),
+        ),
+        MeshMaterial3d(material),
+        crate::light::Exposure(0.48),
+    ));
     for i in 0..2 {
         let (e, _) = crate::light::contact(set, [0., 0.022, 0.], [0.678, 0.429], true);
         set.commands
@@ -467,13 +515,15 @@ impl Drawing {
 
 pub fn perform(
     g: Res<Game>,
-    actor: Single<(&Mesh3d, &mut Visibility), With<Driver>>,
+    actor: Single<(&Mesh3d, &MeshMaterial3d<StandardMaterial>, &mut Visibility), With<Driver>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     mut prints: Query<(&Footprint, &mut Transform, &mut Visibility), Without<Driver>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut last: Local<Option<f32>>,
 ) {
-    let (handle, mut vis) = actor.into_inner();
-    let time = (g.scene == Scene::Arrival && g.age < STANDING).then_some(g.age);
+    let (handle, material, mut vis) = actor.into_inner();
+    let coverage = handoff(&g);
+    let time = (coverage < 1.).then_some(g.age);
     if *last == time {
         return;
     }
@@ -487,7 +537,11 @@ pub fn perform(
     };
     *vis = Visibility::Inherited;
     let pose = Pose::at(t);
-    *meshes.get_mut(&handle.0).unwrap() = Drawing::draw(&g, &pose).mesh();
+    let view = shot::rig(&g);
+    let origin = shot::point(g.car(), 0., g.scene);
+    let project = (coverage > 0.).then_some(|v: Vec3| view.project(origin + v));
+    *meshes.get_mut(&handle.0).unwrap() = Drawing::draw(&g, &pose).screen_mesh(project);
+    materials.get_mut(&material.0).unwrap().alpha_mode = AlphaMode::Mask(coverage);
     for (foot, mut tr, mut show) in &mut prints {
         let point = pose.feet[foot.0];
         *show = if point.z > 1.203 {

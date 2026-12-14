@@ -5,6 +5,7 @@ use crate::game::{Cue, DOOR, EXIT, Game, PARKED, Scene};
 use agency_camera_study::lens::smooth;
 use bevy::prelude::*;
 
+const APPROACH: f32 = 16.6;
 pub const STREET: f32 = 1.70;
 pub const PARK: f32 = 2.72;
 pub const DRIVER: f32 = 3.10;
@@ -16,7 +17,7 @@ pub const PULL: f32 = 5.22;
 pub const SHUT: f32 = 5.88;
 pub const HANDOFF: f32 = 7.25;
 
-pub const HINGE: Vec3 = vec3(-1.036, 0., 0.945);
+pub const HINGE: Vec3 = vec3(-1.036, 0., 0.968);
 pub const LATCH_X: f32 = 0.149;
 pub const TRAVEL: f32 = 1.16;
 pub const WHEEL_RADIUS: f32 = 0.346;
@@ -26,16 +27,16 @@ pub fn ease(t: f32, a: f32, b: f32) -> f32 {
     smooth((t - a) / (b - a))
 }
 
-/// Constant speed on approach, then a progressive stop. Wheel rotation,
+/// The driver brakes progressively on approach. Wheel rotation,
 /// displaced water, the lamp pools and the passenger cell share this path.
 pub fn remaining(t: f32) -> f32 {
     let u = (1. - t / PARK).clamp(0., 1.);
-    10.8 * u * u * (1.33 - 0.33 * u)
+    APPROACH * u * u * (1.33 - 0.33 * u)
 }
 
 pub fn speed(t: f32) -> f32 {
     let u = (1. - t / PARK).clamp(0., 1.);
-    10.8 / PARK * u * (2.66 - 0.99 * u)
+    APPROACH / PARK * u * (2.66 - 0.99 * u)
 }
 
 pub fn door(t: f32) -> f32 {
@@ -102,11 +103,11 @@ pub fn hips(t: f32) -> Vec3 {
             (4.12, vec3(-0.213, 0.57, 0.82)),
             (4.42, vec3(-0.174, 0.716, 1.215)),
             (4.76, vec3(-0.092, 0.88, 1.468)),
-            (4.90, vec3(0.017, 0.875, 1.53)),
+            (4.90, vec3(-0.001, 0.851, 1.53)),
             (5.19, vec3(0.137, 0.917, 1.603)),
             (5.51, vec3(0.357, 0.892, 1.65)),
-            (5.88, vec3(0.505, 0.90, 1.623)),
-            (6.25, vec3(0.701, 0.921, 1.598)),
+            (5.88, vec3(0.604, 0.90, 1.623)),
+            (6.25, vec3(0.721, 0.921, 1.598)),
             (6.58, vec3(EXIT.x - PARKED.x, 0.9, EXIT.y - PARKED.y)),
         ],
     )
@@ -121,7 +122,7 @@ pub fn boots(t: f32) -> [Vec3; 2] {
             (3.82, vec3(-0.482, 0.453, 0.985)),
             (3.98, vec3(-0.384, 0.216, 1.309)),
             (FIRST_BOOT, vec3(-0.322, 0., 1.476)),
-            (4.98, vec3(-0.322, 0., 1.476)),
+            (4.922, vec3(-0.322, 0., 1.476)),
             (5.19, vec3(-0.048, 0.107, 1.645)),
             (5.42, vec3(0.313, 0., 1.755)),
             (5.95, vec3(0.313, 0., 1.755)),
@@ -167,7 +168,7 @@ impl Game {
 
     pub(super) fn arrival(&mut self, prev: f32) {
         let t = self.age;
-        if prev == 0. {
+        if prev == 0. && t > 0. {
             self.sound.push(Cue::Motor);
         }
         for (time, cue) in [
@@ -193,5 +194,225 @@ impl Game {
             .normalize()
             .lerp(heading, ease(t, 5.72, 6.56))
             .normalize();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        game::{Input, Panel},
+        shot,
+    };
+
+    #[test]
+    fn roll_and_swing_keep_real_pivots() {
+        let back = vec3(LATCH_X, 0.912, 0.899);
+        let pin = HINGE + Vec3::Y * 0.37;
+        let mut prev = remaining(0.);
+        let mut stop = 0.;
+        for n in 1..=1752 {
+            let t = n as f32 / 240.;
+            let dist = remaining(t);
+            assert!(dist <= prev && dist >= 0.);
+            let delta = prev - dist;
+            assert!((delta * 240. - speed(t - 0.5 / 240.)).abs() < 0.002);
+            if t >= PARK {
+                assert_eq!(dist, 0.);
+            }
+            prev = dist;
+            let latch = door_point(t, back);
+            assert!(door_point(t, pin).distance(pin) < 1e-6);
+            assert!((latch.distance(pin) - back.distance(pin)).abs() < 1e-5);
+            if !(UNLATCH..SHUT).contains(&t) {
+                assert!(latch.distance(back) < 1e-6);
+            } else {
+                assert!(latch.z > back.z && (0.0..=1.187).contains(&door(t)));
+            }
+            if t >= PULL {
+                if stop > 0. {
+                    assert!(door(t) <= stop);
+                }
+                stop = door(t);
+            }
+        }
+        assert!(door_point(OPEN, back).z > 2.);
+        assert_eq!(ride(HANDOFF), Transform::default());
+    }
+
+    #[test]
+    fn boots_hold_their_marks_over_the_weight_transfer() {
+        for (index, plant, leave) in [
+            (0, FIRST_BOOT, 4.922),
+            (1, SECOND_BOOT, 5.35),
+            (0, 5.42, 5.95),
+            (1, 5.94, 6.31),
+            (0, 6.56, HANDOFF),
+            (1, 6.62, HANDOFF),
+        ] {
+            let p = boots(plant)[index];
+            assert!(p.z > 1.415 && p.y.abs() < 1e-6);
+            for n in 0..=60 {
+                let t = plant.lerp(leave, n as f32 / 60.);
+                assert!(p.distance(boots(t)[index]) < 1e-6);
+            }
+        }
+        let end = hips(HANDOFF);
+        assert!((PARKED + end.xz()).distance(EXIT) < 1e-5);
+        assert!(
+            ((boots(HANDOFF)[0] + boots(HANDOFF)[1]) * 0.5)
+                .xz()
+                .distance(end.xz())
+                < 1e-5
+        );
+    }
+
+    #[test]
+    fn arrival_cues_follow_contact_at_each_frame_rate() {
+        for rate in [20, 30, 60, 120, 165] {
+            let dt = 1. / rate as f32;
+            let mut g = Game::default();
+            let mut actual = Vec::new();
+            g.tick(&Input::default(), 0.);
+            assert!(!g.sound.contains(&Cue::Motor));
+            while g.scene == Scene::Arrival {
+                g.tick(&Input::default(), dt);
+                for &cue in &g.sound {
+                    if cue != Cue::Thunder {
+                        actual.push((g.clock, cue));
+                    }
+                }
+                assert!(g.clock <= HANDOFF + dt + 0.001);
+            }
+            let expected = [
+                (0., Cue::Motor),
+                (UNLATCH, Cue::Unlatch),
+                (FIRST_BOOT, Cue::Splash),
+                (SECOND_BOOT, Cue::Splash),
+                (5.42, Cue::Step),
+                (SHUT, Cue::CarDoor),
+                (6.56, Cue::Step),
+                (HANDOFF, Cue::Radio),
+            ];
+            assert_eq!(expected.len(), actual.len(), "{actual:?}");
+            for ((when, cue), (t, got)) in expected.into_iter().zip(actual) {
+                assert_eq!(cue, got);
+                assert!(
+                    (when..=when + dt + 1e-4).contains(&t),
+                    "{cue:?} at {t} ({rate} fps)"
+                );
+            }
+            assert_eq!(g.scene, Scene::Court);
+            assert!(g.passable(g.player));
+            assert_eq!(g.player, EXIT);
+            assert_eq!(g.car(), PARKED);
+            assert_eq!(g.door_angle(), 0.);
+        }
+    }
+
+    #[test]
+    fn skipping_or_pausing_during_the_swing_keeps_controls_and_audio_in_sync() {
+        for t in [
+            0.,
+            STREET,
+            UNLATCH - 0.005,
+            3.52,
+            OPEN,
+            FIRST_BOOT - 0.005,
+            4.35,
+            PULL,
+            SHUT - 0.005,
+            6.1,
+            HANDOFF - 0.01,
+        ] {
+            let mut g = Game::default();
+            while g.age < t {
+                g.tick(&Input::default(), (t - g.age).min(0.05));
+            }
+            let initial = (
+                g.age,
+                g.clock,
+                g.car(),
+                g.player,
+                g.door_angle(),
+                shot::rig(&g).transform,
+            );
+            g.tick(
+                &Input {
+                    pause: true,
+                    ..default()
+                },
+                0.05,
+            );
+            assert_eq!(g.panel, Panel::Pause);
+            for _ in 0..10 {
+                g.tick(&Input::default(), 0.05);
+            }
+            g.tick(
+                &Input {
+                    back: true,
+                    ..default()
+                },
+                0.05,
+            );
+            assert_eq!(g.panel, Panel::None);
+            assert_eq!(
+                initial,
+                (
+                    g.age,
+                    g.clock,
+                    g.car(),
+                    g.player,
+                    g.door_angle(),
+                    shot::rig(&g).transform
+                )
+            );
+            for input in [
+                Input {
+                    space: true,
+                    ..default()
+                },
+                Input {
+                    accept: true,
+                    ..default()
+                },
+                Input {
+                    click: true,
+                    ..default()
+                },
+                Input {
+                    reduced: true,
+                    ..default()
+                },
+                Input {
+                    aim: true,
+                    ..default()
+                },
+                Input {
+                    toggle_view: true,
+                    ..default()
+                },
+            ] {
+                let mut play = g.clone();
+                play.tick(&input, 1. / 30.);
+                assert_eq!(play.scene, Scene::Court);
+                assert_eq!(play.player, EXIT);
+                assert_eq!(play.car(), PARKED);
+                assert_eq!(play.door_angle(), 0.);
+                assert!(play.passable(play.player));
+                assert_eq!(play.aiming, input.aim || input.toggle_view);
+                if play.aiming {
+                    assert!(play.lens > 0.);
+                }
+                assert!(
+                    !play.sound.iter().any(|e| matches!(
+                        e,
+                        Cue::Motor | Cue::Unlatch | Cue::CarDoor | Cue::Splash
+                    ))
+                );
+                assert!(play.sound.contains(&Cue::Radio));
+                assert_eq!(play.shots, 0);
+            }
+        }
     }
 }

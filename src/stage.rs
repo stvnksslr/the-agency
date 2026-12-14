@@ -90,7 +90,7 @@ pub fn setup(
     ));
     crate::craft::prepare(&materials, &mut images);
     let mut set = Set::new(&mut commands, &mut meshes, &mut images, &mut materials);
-    let (actor, ink) = set.panel(Plate::new(256, 400, 0), [0.; 3], [1.; 2], Quat::IDENTITY);
+    let (actor, ink) = set.panel(investigator::canvas(), [0.; 3], [1.; 2], Quat::IDENTITY);
     set.commands.entity(actor).insert(Actor(ink));
     for kind in [Kind::AgentShade, Kind::WitnessShade, Kind::ZombieShade] {
         let (e, plate) = crate::light::contact(&mut set, [0.; 3], [1.; 2], true);
@@ -147,8 +147,8 @@ pub fn apply(
     >,
 ) {
     let r = shot::rig(&g);
-    let visible =
-        !g.map_open() && (g.scene != Scene::Arrival || g.age >= crate::sedan::driver::STANDING);
+    let coverage = crate::sedan::driver::handoff(&g);
+    let visible = !g.map_open() && coverage > 0.;
     *actor.2 = if visible {
         Visibility::Visible
     } else {
@@ -158,6 +158,9 @@ pub fn apply(
         let feet = shot::point(g.player, 0., g.scene);
         let (mut screen, tr) = investigator::card(&g, &r, feet, &art);
         crate::light::portrait(&mut screen, &g, g.player);
+        if coverage < 1. {
+            crate::sedan::driver::reveal_walk(&mut screen, r.project(tr.translation), coverage);
+        }
         *actor.1 = tr;
         images.get_mut(&actor.0.0).unwrap().data = Some(screen.bytes());
     }

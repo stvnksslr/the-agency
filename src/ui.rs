@@ -60,7 +60,7 @@ fn render(
         fonts: &mut fonts,
         bytes: buf,
     };
-    if g.field() && !g.map_open() && (g.lens > 0. || g.aiming || g.ready > 0. || g.threat()) {
+    if g.aim_active() || (g.flash > 0. && g.field() && !g.map_open()) {
         combat(&mut s, &g);
     }
     match g.panel {
@@ -115,11 +115,11 @@ fn opening(s: &mut Sheet, g: &Game) {
         let x = 55 - ((1. - intro) * 14.) as i32;
         let y = bar + 32;
         for i in 0..143 {
-            let k = 1. - smooth((i as f32 - 64.) / 79.);
-            s.dim(i * 5, bar, 5, 132, DEEP, (k * 215.) as u8);
+            let k = 1. - smooth((i as f32 - 86.) / 57.);
+            s.dim(i * 5, bar, 5, 132, DEEP, (k * 233.) as u8);
             for j in 0..24 {
                 let a = k * (1. - smooth(j as f32 / 24.));
-                s.dim(i * 5, bar + 132 + j * 5, 5, 5, DEEP, (a * 215.) as u8);
+                s.dim(i * 5, bar + 132 + j * 5, 5, 5, DEEP, (a * 233.) as u8);
             }
         }
         s.seal(x + 22, y + 18, PEACH);
@@ -130,7 +130,7 @@ fn opening(s: &mut Sheet, g: &Game) {
         s.text(SERIF, 96, x, y + 40, WHITE, "Negative Space");
         s.rect(x + 3, y + 139, (430. * intro) as i32, 2, 0xc67848);
         s.diamond(x + 6 + (430. * intro) as i32, y + 140, 5, PEACH);
-        s.opacity((0.52 + 0.48 * intro) * (1. - out));
+        s.opacity((0.81 + 0.19 * intro) * (1. - out));
     }
     s.rect(0, 0, W, bar, DEEP);
     s.rect(0, H - bar, W, bar, DEEP);
@@ -192,7 +192,7 @@ fn health(s: &mut Sheet, g: &Game, x: i32, y: i32) {
 }
 fn field(s: &mut Sheet, g: &Game) {
     let danger = g.threat();
-    let armed = g.show_reticle();
+    let aiming = g.aim_active();
     let title = g.objective();
     let area = g.scene.location();
     let width = (s.fonts.width(SERIF, 38, title) + 57)
@@ -224,7 +224,7 @@ fn field(s: &mut Sheet, g: &Game) {
             if b.phase == crate::combat::Phase::Reveal && g.player.distance(g.foe.pos) < 2.7 {
                 "Step back • give yourself room"
             } else {
-                b.warning()
+                b.warning(aiming)
             };
         let ww = s.fonts.width(BOLD, 21, caption) + 44;
         let bg = if matches!(
@@ -361,7 +361,7 @@ fn field(s: &mut Sheet, g: &Game) {
         Some(("E", spot.label(g.scene)))
     } else if glass && !g.aiming {
         Some(("Q", "Test the mirror"))
-    } else if g.pair() && !armed {
+    } else if g.pair() && !aiming && !danger {
         Some(("TAB", "Develop the film"))
     } else {
         None
@@ -385,14 +385,14 @@ fn field(s: &mut Sheet, g: &Game) {
         );
     } else if glass && g.lens == 1. && g.facing.y < -0.58 {
         toast(s, "Step back and left until both lamps are visible.", 632);
-    } else if g.scene == Scene::Court && g.hint_timer > 0. && !armed {
+    } else if g.scene == Scene::Court && g.hint_timer > 0. && !aiming {
         toast(
             s,
             "Dispatch  /  Mara Reed found dead in 2A. Determine the cause.",
             632,
         );
     }
-    if armed {
+    if aiming {
         s.dim(35, 710, 262, 65, DEEP, 228);
         s.plate(&crate::sidearm::icon(), 49, 719, 1, false);
         s.text(BOLD, 21, 129, 719, PAPER, "FBI SIDEARM");
@@ -405,11 +405,6 @@ fn field(s: &mut Sheet, g: &Game) {
             5,
             if f == 1. { CYAN } else { PEACH },
         );
-    } else if g.hint_timer > 0. || g.outdoor() {
-        s.dim(35, 718, 345, 57, DEEP, 225);
-        s.text(BOLD, 22, 53, 735, WHITE, "WASD   Walk     SHIFT   Run");
-    }
-    if g.aiming {
         s.dim(1051, 710, 354, 65, DEEP, 219);
         s.text(BOLD, 21, 1071, 718, WHITE, "LMB / SPACE   Fire");
         s.text(
@@ -425,8 +420,12 @@ fn field(s: &mut Sheet, g: &Game) {
             },
         );
     } else {
+        if g.hint_timer > 0. || g.outdoor() {
+            s.dim(35, 718, 345, 57, DEEP, 225);
+            s.text(BOLD, 22, 53, 735, WHITE, "WASD   Walk     SHIFT   Run");
+        }
         s.dim(986, 718, 419, 57, DEEP, 225);
-        s.text(BOLD, 20, 1004, 736, WHITE, "HOLD RMB  Aim   LMB  Fire");
+        s.text(BOLD, 20, 1004, 736, WHITE, "HOLD RMB / TAP Q   Aim");
         s.rect(1258, 731, 1, 31, LINE);
         s.center(MONO, 20, 1330, 736, PAPER, "ESC Menu");
     }
@@ -490,7 +489,7 @@ fn combat(s: &mut Sheet, g: &Game) {
             fx.line(a.x, a.y, b.x, b.y, color);
         }
     }
-    if g.show_reticle() {
+    if g.aim_active() {
         let gap = 5 + (g.flash * 42.) as i32;
         let color = if g.on_target(g.reticle) {
             CYAN
@@ -516,7 +515,7 @@ fn combat(s: &mut Sheet, g: &Game) {
         fx.rect(aim.x - 1, aim.y - 1, 3, 3, NIGHT);
         fx.dot(aim.x, aim.y, WHITE);
     }
-    if g.aiming && g.threat() {
+    if g.aim_active() && g.threat() {
         let pos = shot::target(g, g.foe_position()).0;
         if !(154.0..471.).contains(&pos.x) {
             let d = (g.foe.pos - g.player).normalize_or_zero();

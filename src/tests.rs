@@ -279,7 +279,7 @@ fn right_hold_reverses_in_place_and_never_advances_the_story() {
 }
 
 #[test]
-fn aim_and_fire_before_clues_while_moving_and_while_returning_to_survey() {
+fn fire_requires_active_aim_even_during_camera_travel() {
     let mut p = Play::new();
     p.infected();
     let here = p.game().player;
@@ -299,23 +299,70 @@ fn aim_and_fire_before_clues_while_moving_and_while_returning_to_survey() {
     }
     assert!(p.game().player.distance(here) > 0.72);
     assert!(p.game().pan < before - 0.12 && p.game().aim_height < 0.);
-    p.wait(2);
+    // Release and click on the same frame. The camera is still close.
     let mouse = Some(p.aim_at_foe());
     p.frame(&[], mouse, true);
     assert!(!p.game().aiming && p.game().lens > 0.);
-    assert_eq!(p.game().shots, 3);
+    assert!(p.cursor().visible && !p.game().aim_active());
+    assert_eq!(p.game().shots, 2);
+    assert_eq!(p.game().cooldown, 0.);
+    assert_eq!(p.game().flash, 0.);
+    p.key(Space);
+    assert_eq!(p.game().shots, 2);
     p.wait(26);
     let mouse = Some(p.aim_at_foe());
     p.frame(&[], mouse, true);
+    assert_eq!(p.game().shots, 2);
+    assert_eq!(p.game().foe.hp, FOE_HP - 2);
+    p.key(KeyQ);
+    assert!(p.game().aim_active() && p.game().latched);
+    p.key(Space);
+    assert_eq!(p.game().shots, 3);
+    p.wait(25);
+    p.key(Space);
+    assert_eq!(p.game().shots, 4);
     assert_eq!(p.game().foe.hp, 0);
     assert_eq!(p.game().scene, Scene::Vacant);
+    p.wait(21);
+    p.frame(&[KeyQ, Space], None, false);
+    assert!(!p.game().aim_active() && p.game().lens > 0.);
+    assert_eq!(p.game().shots, 4);
     let here = p.game().player;
     p.key(KeyD);
     assert!(p.game().player.distance(here) > 0.);
     p.wait(28);
     p.key(Space);
-    assert_eq!(p.game().shots, 5);
-    assert!(!p.game().last_hit);
+    assert_eq!(p.game().shots, 4);
+    assert!(p.game().last_hit);
+}
+
+#[test]
+fn survey_clicks_are_not_queued_when_aim_starts() {
+    for instant in [false, true] {
+        let mut p = Play::new();
+        p.key(Space);
+        if instant {
+            p.key(KeyT);
+        }
+        let mouse = Some(vec2(760., 395.));
+        p.frame(&[], mouse, true);
+        for _ in 0..28 {
+            p.mouse_frame(&[], mouse, true, true, Vec2::ZERO);
+        }
+        assert!(p.game().aim_active());
+        assert_eq!(p.game().shots, 0);
+        p.hold(1, mouse);
+        p.mouse_frame(&[], mouse, true, true, Vec2::ZERO);
+        assert_eq!(p.game().shots, 1);
+        // Dropping and re-entering aim must also respect the cooldown.
+        p.wait(1);
+        p.mouse_frame(&[], mouse, true, true, Vec2::ZERO);
+        assert!(p.game().cooldown > 0.);
+        assert_eq!(p.game().shots, 1);
+        p.hold(22, mouse);
+        p.mouse_frame(&[Space], mouse, false, true, Vec2::ZERO);
+        assert_eq!(p.game().shots, 2);
+    }
 }
 
 #[test]
@@ -335,8 +382,10 @@ fn no_shooting_through_panels_and_no_right_click_latch() {
     p.key(KeyT);
     p.hold(1, None);
     assert_eq!(p.game().lens, 1.);
-    p.mouse_frame(&[Tab], None, false, true, Vec2::ZERO);
+    p.mouse_frame(&[Tab, Space], None, true, true, Vec2::ZERO);
     assert_eq!(p.game().panel, Panel::Inventory);
+    assert!(!p.game().aim_active());
+    assert_eq!(p.game().shots, 0);
     assert!(p.cursor().visible);
     p.key(Tab);
     p.wait(1);
@@ -385,19 +434,38 @@ fn regripping_mid_travel_and_turning_full_circle_preserves_position() {
 }
 
 #[test]
-fn survey_fire_does_not_capture_the_pointer_or_click_through_the_hud() {
+fn survey_ignores_fire_and_leaves_the_pointer_available_for_the_hud() {
     let mut p = Play::new();
     p.infected();
-    p.frame(&[], Some(vec2(1246., 746.)), true);
-    assert_eq!(p.game().shots, 1);
+    let facing = p.game().facing;
+    let mouse = Some(p.aim_at_foe());
+    p.frame(&[], mouse, true);
+    assert_eq!(p.game().shots, 0);
+    assert_eq!(p.game().foe.hp, FOE_HP);
+    assert!(!p.game().threat());
+    assert_eq!(p.game().facing, facing);
+    assert!(!p.game().sound.contains(&game::Cue::Fire));
+    p.key(Space);
+    assert_eq!(p.game().shots, 0);
+    assert_eq!(p.game().facing, facing);
+    assert!(!p.game().threat());
+    p.wait(40);
+    assert!(p.game().threat());
+    p.frame(&[], Some(p.aim_at_foe()), true);
+    p.key(Space);
+    assert_eq!(p.game().shots, 0);
+    assert_eq!(p.game().foe.hp, FOE_HP);
+    assert_eq!(p.game().facing, facing);
+    assert_eq!(p.game().cooldown, 0.);
+    assert!(!p.game().aim_active());
     assert_eq!(p.game().panel, Panel::None);
     assert_eq!(p.cursor().grab_mode, CursorGrabMode::None);
-    assert!(!p.cursor().visible);
+    assert!(p.cursor().visible);
     p.frame(&[], Some(vec2(1360., 60.)), false);
     assert!(p.cursor().visible);
     p.frame(&[], Some(vec2(1360., 60.)), true);
     assert_eq!(p.game().panel, Panel::Inventory);
-    assert_eq!(p.game().shots, 1);
+    assert_eq!(p.game().shots, 0);
     p.key(Tab);
     p.wait(1200);
     assert_eq!(p.game().panel, Panel::Down);
@@ -534,7 +602,15 @@ fn complete_case_in_each_time_step_with_optional_encounters() {
             if let Some(label) = mark {
                 assert!(marks.insert(label));
             }
+            let shots = g.shots;
             g.tick(&i, dt);
+            if g.shots > shots {
+                assert!(
+                    i.aim && g.lens == 1.,
+                    "early shot in the {:?} recording",
+                    g.scene
+                );
+            }
             if g.field() {
                 visited.insert(g.scene);
                 if instant {
@@ -694,6 +770,7 @@ fn evidence_out_of_order_and_mistaken_theory_still_reach_the_finale() {
     assert_eq!(g.foe.hp, 20);
     assert_eq!(g.file.count(), 6);
     assert!(g.nearby().is_none());
+    p.key(KeyQ);
     for _ in 0..1700 {
         if p.game().health < MAX_HP {
             break;
@@ -701,6 +778,7 @@ fn evidence_out_of_order_and_mistaken_theory_still_reach_the_finale() {
         p.key(Space);
     }
     assert_eq!(p.game().health, MAX_HP - 1);
+    assert!(p.game().shots > 0);
     p.key(Tab);
     p.key(KeyU);
     assert_eq!(p.game().health, MAX_HP);
@@ -732,6 +810,10 @@ fn evidence_out_of_order_and_mistaken_theory_still_reach_the_finale() {
         }
         let g = p.game();
         let b = g.boss.unwrap();
+        if b.exposed() != g.aiming {
+            p.key(KeyQ);
+            continue;
+        }
         if matches!(b.phase, combat::Phase::Mark | combat::Phase::Seal) && b.elapsed < 0.1 {
             let center = vec2(0., 3.74) - g.player;
             let mut d = (b.target - b.start).perp().normalize_or(Vec2::X);
@@ -742,7 +824,7 @@ fn evidence_out_of_order_and_mistaken_theory_still_reach_the_finale() {
             } else if d.dot(center) < 0. {
                 d = -d;
             }
-            let v = Vec2::from_angle(shot::rig(g).yaw).rotate(d);
+            let v = Vec2::from_angle(shot::yaw(false)).rotate(d);
             if v.x.abs() > 0.38 {
                 move_keys.push(if v.x > 0. { KeyD } else { KeyA });
             }
@@ -876,23 +958,25 @@ fn fleeing_either_zombie_does_not_reset_its_health_or_force_a_fight() {
     let mut p = Play::new();
     p.infected();
     assert_eq!(p.game().foe.hp, FOE_HP);
-    p.click(p.aim_at_foe().x, p.aim_at_foe().y);
+    p.mouse_frame(&[], Some(p.aim_at_foe()), true, true, Vec2::ZERO);
     assert_eq!(p.game().foe.hp, FOE_HP - 1);
     p.leave();
     assert_eq!(p.game().undead_hp, [FOE_HP - 1, FOE_HP]);
     assert_eq!(p.game().foe.hp, 0);
     p.floor(Digit0, Scene::Basement);
-    p.click(p.aim_at_foe().x, p.aim_at_foe().y);
+    p.mouse_frame(&[], Some(p.aim_at_foe()), true, true, Vec2::ZERO);
     assert_eq!(p.game().foe.hp, FOE_HP - 1);
     p.floor(Digit2, Scene::Second);
     assert_eq!(p.game().undead_hp, [FOE_HP - 1; 2]);
     p.visit(3.36, Scene::Vacant);
     assert_eq!(p.game().foe.hp, FOE_HP - 1);
     p.wait(50);
+    p.key(KeyQ);
     for _ in 1..FOE_HP {
         p.key(Space);
         p.wait(21);
     }
+    p.key(KeyQ);
     assert_eq!(p.game().cleared(), 1);
     assert!(p.game().message_left > 0.);
     assert!(!p.game().message.contains("Vale"));

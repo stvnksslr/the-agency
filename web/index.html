@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#06111a">
+  <title>The Agency · Negative Space</title>
+  <link rel="icon" href="data:,">
+  <style>
+    @font-face {
+      font-family: Plex;
+      src: url("./IBMPlexMono-Regular.ttf") format("truetype");
+      font-display: swap;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      height: 100vh;
+      height: 100dvh;
+      display: grid;
+      place-items: center;
+      background: #06111a;
+      color: #fff0d4;
+      font: 16px/1.5 Plex, monospace;
+    }
+    main {
+      position: relative;
+      width: min(100vw, 177.7778vh);
+      width: min(100vw, 177.7778dvh);
+      aspect-ratio: 16 / 9;
+      container-type: inline-size;
+    }
+    canvas, #cover {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    canvas { outline: none; touch-action: none; }
+    #cover {
+      background:
+        radial-gradient(ellipse 56% 26% at 0% 52%, #06111a 25%, #06111ae0 58%, transparent),
+        url("./arrival.png") center / cover no-repeat;
+      font-size: max(12px, 1.25cqw);
+    }
+    section {
+      position: absolute;
+      top: 36%;
+      left: 4%;
+      width: 37%;
+    }
+    p { margin: 0 0 2cqw; }
+    button {
+      background: #ffa66e;
+      color: #081622;
+      border: none;
+      padding: 0.8em 1.6em;
+      font: bold 1.1em Plex, monospace;
+      cursor: pointer;
+    }
+    button:enabled:hover { background: #fff0d4; }
+    button:disabled { background: #122531; color: #fff0d4; cursor: wait; }
+    @media (prefers-reduced-motion: no-preference) {
+      button:disabled::after {
+        content: "";
+        display: block;
+        height: 2px;
+        background: #ffa66e;
+        animation: loading 1s ease-in-out infinite alternate;
+      }
+      @keyframes loading {
+        from { transform: translate(-35%, 0.4em) scaleX(0.3); }
+        to { transform: translate(35%, 0.4em) scaleX(0.3); }
+      }
+    }
+    #cover :focus-visible { outline: 3px solid white; outline-offset: 4px; }
+    footer {
+      position: absolute;
+      bottom: 0;
+      width: 100%;
+      height: 8.5%;
+      background: #06111a;
+      display: flex;
+      align-items: center;
+      gap: 2em;
+      padding: 0 4%;
+      color: #acc4c9;
+      font-size: max(12px, 1.15cqw);
+    }
+    footer span { flex: 1; }
+    a { color: #fff0d4; text-underline-offset: 0.25em; }
+    a:hover { color: #ffa66e; }
+    @container (width < 760px) {
+      section { width: 64%; }
+      #intro { display: none; }
+      footer { top: 91%; min-height: 3em; gap: 1em; }
+    }
+    @media (orientation: portrait) {
+      main:has(#cover:not([hidden])) { margin-bottom: 10rem; }
+      #cover { font-size: 14px; }
+      section { top: 100%; left: 5%; width: 90%; }
+      #intro { display: block; margin: 1em 0; }
+      footer { top: auto; bottom: 0; font-size: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <main aria-label="The Agency · Negative Space">
+    <canvas id="game" tabindex="-1" aria-label="Negative Space game"></canvas>
+    <div id="cover">
+      <section aria-label="Start the investigation">
+        <p id="intro">Bracken House, October 1998.<br>Someone borrowed the master key.<br>Mara Reed’s camera was still running.</p>
+        <p id="status" role="status" hidden></p>
+        <button id="start" aria-live="polite" disabled>Loading case…</button>
+        <noscript>Enable JavaScript to play.</noscript>
+      </section>
+      <footer>
+        <span>Keyboard &amp; mouse</span>
+        <a href="https://github.com/stvnksslr/the-agency/blob/main/PLAY.md" target="_blank" rel="noopener">Controls</a>
+        <a href="./licenses.txt" target="_blank" rel="noopener">Licenses</a>
+      </footer>
+    </div>
+  </main>
+  <script type="module">
+    const game = document.querySelector("#game");
+    const cover = document.querySelector("#cover");
+    const start = document.querySelector("#start");
+    const status = document.querySelector("#status");
+
+    function failed(message) {
+      cover.hidden = false;
+      document.querySelector("#intro").hidden = true;
+      status.hidden = false;
+      status.textContent = message;
+      start.disabled = false;
+      start.textContent = "Try again";
+      start.onclick = () => location.reload();
+    }
+
+    async function load() {
+      if (!window.WebAssembly || !document.createElement("canvas").getContext("webgl2")) {
+        failed("Use a desktop browser with WebAssembly and WebGL 2 enabled.");
+        return;
+      }
+      // Compile while the title is visible. Start Bevy and Web Audio on the click.
+      const [{ default: init }, module] = await Promise.all([
+        import("./game.js?v={{revision}}"),
+        WebAssembly.compileStreaming(fetch("./game_bg.wasm?v={{revision}}")),
+      ]);
+      start.textContent = "Start case →";
+      start.disabled = false;
+      start.onclick = () => {
+        start.disabled = true;
+        start.textContent = "Entering Bracken House…";
+        window.addEventListener("agency-ready", () => {
+          // Let the first render finish compiling the WebGL shaders.
+          requestAnimationFrame(() => {
+            if (status.hidden) {
+              cover.hidden = true;
+              game.focus();
+            }
+          });
+        }, { once: true });
+        init({ module_or_path: module }).catch(error => {
+          console.error(error);
+          failed("The game could not start. Reload to try again.");
+        });
+      };
+    }
+
+    window.addEventListener("error", () => failed("The game stopped. Reload to start again."));
+    game.addEventListener("webglcontextlost", () => failed("The graphics connection was lost."));
+    load().catch(error => {
+      console.error(error);
+      failed("The game could not load. Check your connection and try again.");
+    });
+  </script>
+</body>
+</html>

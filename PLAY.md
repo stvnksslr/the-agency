@@ -4,7 +4,11 @@ Bracken House, October 1998. It’s 00:38 and rain is sweeping across the waterf
 
 ## Start the case
 
-Extract the Windows ZIP and open **The Agency.exe**. Art, fonts and sound are built in. Press **F11** for fullscreen. The case lasts for one session. Restarting or closing the game clears progress.
+[Play in a desktop browser](https://stvnksslr.github.io/the-agency/) with WebGL 2, a keyboard and a mouse. Select **Start case** to enable sound. **Quit** returns to the title screen.
+
+On Windows, extract the ZIP and open **The Agency.exe**. Art, fonts and sound are built in. Press **F11** for fullscreen. The case lasts for one session. Restarting, reloading or closing the game clears progress.
+
+During the drive in, press **Esc** to pause or **Space** to skip ahead to the quay. Hold **right mouse** or tap **Q** at any point in the arrival to start in Witness.
 
 Walk around the sedan and follow the gold diamond to the entrance. Press **E** at the doors. Nell Ward is behind the desk on the left. You can interview her first or explore the building in any order.
 
@@ -21,7 +25,7 @@ The high **Survey** view and the over-the-shoulder **Witness** view show the sam
 | Arrows | Walk in Survey, look in Witness, select in menus |
 | E / Enter | Interact, advance dialogue, confirm or record an observation. Face the subject in Witness. |
 | 1 / 2 or click | Choose a reply |
-| Left click / Space | Fire once in either view, including during camera travel. Space in Survey favors an active threat. Space also skips the arrival. |
+| Left click / Space | Fire once while aiming. Releasing right mouse or toggling Q off stops firing immediately. Space also skips the arrival. |
 | J | Open or close the case file |
 | Tab / I | Open or close the field bag |
 | Esc | Cancel, back out of a conversation or open the pause menu |
@@ -50,7 +54,7 @@ Six case findings unlock an accusation. Four extra leads can test a theory or he
 
 The bag, case file and menus pause the action. Drag items on the grid or select with the arrows and press **E** to pick up and place. **R** rotates, right click cancels a move, **C** combines compatible evidence and **U** uses the selected item.
 
-Three diamonds show your health. The tonic in the bag restores up to two points once. Your sidearm starts equipped. A mint reticle means a hit can land. Red means the target is obstructed or protected. The small bar below the sidearm fills when you can fire again.
+Three diamonds show your health. The tonic in the bag restores up to two points once. Your sidearm starts equipped. Aim to bring up the reticle. Mint means a hit can land. Red means the target is obstructed or protected. The small bar below the sidearm fills when you can fire again.
 
 You can leave the optional encounters through the same door or elevator. Damage to those enemies persists. Defeating them weakens the final opponent. If you fall, press **E** to retry the encounter with full health and your findings intact. A tonic you had when the encounter started is restored on retry.
 
@@ -60,6 +64,6 @@ You can leave the optional encounters through the same door or elevator. Damage 
 2. Use the lightbox on the right in 3A. Preview with **1–4** and pin each visitor with **E**, or click the two thumbnails. Compare the visitors with the mirror. What does the lamp rule out?
 3. Check the portrait beside the fourth-floor elevator. Compare the silver moth and the split brow. The timecard in 3B can help you test the porter’s account.
 4. For an independent test, stand near the middle of the rug in 4A. Press **Q** or aim toward the mirror. Keep the owner, lamp and reflected lamp visible and press **E**. This observation plus a supernatural assessment protects you from the first hit.
-5. When you confront the culprit, move out of the path marked by arrows and leave the circle before the gold ring reaches its edge. **In range** means you’re in danger. **Clear** means you’re outside the marked area. Both indicators work in either view. Fire when the cloak folds. An unprotected hit can let the vampire recover health.
+5. When you confront the culprit, move out of the path marked by arrows and leave the circle before the gold ring reaches its edge. **In range** means you’re in danger. **Clear** means you’re outside the marked area. Both indicators work in either view. Aim and fire when the cloak folds. An unprotected hit can let the vampire recover health.
 
 The closing report records your assessment, discoveries and encounters. Press **E** to play again or **Esc** for the menu.

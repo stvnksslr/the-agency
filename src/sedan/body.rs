@@ -77,8 +77,8 @@ fn panel(s: &mut Skin, side: f32, xs: &[f32], first: usize) {
     for pair in xs.windows(2) {
         let [x0, x1] = [pair[0], pair[1]];
         let in_arch = arch((x0 + x1) * 0.5) > 0.;
-        for i in first..FLANK.len() - 1 {
-            let (_, _, dark, light) = FLANK[i];
+        for (i, band) in FLANK.windows(2).enumerate().skip(first) {
+            let (_, _, dark, light) = band[0];
             let edge = |x: f32| {
                 let a = at(x, i, side);
                 let b = at(x, i + 1, side);
@@ -354,24 +354,71 @@ pub(super) fn door_skin(s: &mut Skin, side: f32) {
     }
     let base = (nose + LATCH_X) * 0.5;
     s.block(
-        vec3(base, 0.624, side * 0.849),
-        vec3(1.166, 0.526, 0.069),
-        0x2b2327,
+        vec3(base, 0.608, side * 0.849),
+        vec3(1.164, 0.574, 0.069),
+        0x241f28,
+    );
+    // Padded leather, wood insert and the recessed chrome release.
+    let p = |x, y, z| vec3(x, y, side * z);
+    for (y, h, half, z, color) in [
+        (0.874, 0.048, 0.558, 0.813, 0x151420),
+        (0.846, 0.012, 0.545, 0.804, 0xb27c4b),
+        (0.778, 0.114, 0.546, 0.81, 0x583728),
+        (0.737, 0.025, 0.544, 0.8, 0x734323),
+        (0.715, 0.014, 0.548, 0.792, 0xd19752),
+        (0.585, 0.213, 0.55, 0.807, 0x35252a),
+        (0.476, 0.011, 0.544, 0.803, 0x693b2c),
+        (0.367, 0.052, 0.569, 0.81, 0x12151e),
+    ] {
+        s.block(p(base, y, z), vec3(half * 2., h, 0.033), color);
+    }
+    s.block(p(-0.502, 0.768, 0.783), vec3(0.294, 0.082, 0.039), BLACK);
+    s.block(p(-0.494, 0.77, 0.757), vec3(0.223, 0.036, 0.036), 0xab9271);
+    s.block(p(-0.49, 0.782, 0.736), vec3(0.148, 0.012, 0.016), 0xffdb97);
+    // Armrest, pull strap, switch cluster and a pleated map pocket.
+    s.block(p(-0.398, 0.652, 0.758), vec3(0.698, 0.088, 0.108), 0x221b23);
+    s.block(p(-0.397, 0.687, 0.751), vec3(0.682, 0.048, 0.105), 0x70402c);
+    s.block(p(-0.394, 0.707, 0.706), vec3(0.647, 0.009, 0.023), 0x9e663e);
+    for i in 0..3 {
+        s.block(
+            p(-0.679 + i as f32 * 0.058, 0.719, 0.742),
+            vec3(0.042, 0.016, 0.041),
+            0x1b1b21,
+        );
+    }
+    let a = p(-0.369, 0.682, 0.714);
+    let b = p(-0.283, 0.777, 0.741);
+    s.bead(a, b, 0.032, 0x362124);
+    s.bead(a - Vec3::X * 0.018, b - Vec3::X * 0.018, 0.014, 0x86573a);
+    s.block(p(-0.519, 0.465, 0.773), vec3(0.54, 0.113, 0.069), 0x211925);
+    s.block(p(-0.519, 0.518, 0.741), vec3(0.536, 0.024, 0.034), 0x623929);
+    for i in 0..8 {
+        s.block(
+            p(-0.749 + i as f32 * 0.065, 0.453, 0.736),
+            vec3(0.02, 0.086, 0.012),
+            0x3d2b2b,
+        );
+    }
+    s.block(p(-0.051, 0.463, 0.781), vec3(0.244, 0.1, 0.062), 0x170f19);
+    s.block(p(-0.051, 0.463, 0.742), vec3(0.198, 0.058, 0.024), 0xb1281d);
+    s.block(p(-0.038, 0.467, 0.725), vec3(0.124, 0.025, 0.016), 0xf4632c);
+    s.block(p(-0.023, 0.476, 0.715), vec3(0.069, 0.013, 0.008), 0xffc676);
+    // The catch and weather seal are readable from the end of the door.
+    s.bead(
+        p(LATCH_X + 0.005, 0.335, 0.835),
+        p(LATCH_X + 0.005, 0.899, 0.835),
+        0.014,
+        0x080c13,
     );
     s.block(
-        vec3(-0.445, 0.762, side * 0.811),
-        vec3(1.069, 0.154, 0.034),
-        0x5e3d2d,
+        p(LATCH_X + 0.006, 0.463, 0.885),
+        vec3(0.014, 0.086, 0.052),
+        0x7d2224,
     );
     s.block(
-        vec3(-0.417, 0.669, side * 0.788),
-        vec3(0.722, 0.076, 0.082),
-        0x352932,
-    );
-    s.block(
-        vec3(-0.056, 0.485, side * 0.803),
-        vec3(0.21, 0.054, 0.047),
-        0x973323,
+        p(LATCH_X + 0.015, 0.479, 0.885),
+        vec3(0.009, 0.021, 0.041),
+        0xe56937,
     );
     handle(s, -0.044, side);
 }
@@ -552,6 +599,13 @@ pub(super) fn finish(s: &mut Skin) {
             vec3(0.058, 0.157, 0.063),
             0xdd702e,
         );
+        // The amber indicator wraps around the end of the housing.
+        for (h, rise, ink) in [(0.619f32, 0.144f32, 0x983e20), (0.703, 0.035, 0xeb8b37)] {
+            let z = if rise < 0.05 { 0.005 } else { 0. };
+            let front = |y: f32| vec3(-2.413, h + y, side * (0.868 + z));
+            let rear = |y: f32| vec3(-2.318, h + y, side * (0.895 + z + y * 0.04));
+            s.face([front(0.), rear(0.), rear(rise), front(rise)], ink);
+        }
         s.block(
             vec3(-2.453, 0.315, side * 0.629),
             vec3(0.03, 0.063, 0.228),

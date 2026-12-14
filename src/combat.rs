@@ -68,13 +68,16 @@ impl Boss {
         self.elapsed = 0.;
         self.duration = duration;
     }
-    pub fn warning(&self) -> &'static str {
+    pub fn warning(&self, aiming: bool) -> &'static str {
         match self.phase {
+            Phase::Reveal if !aiming => "Dodge • watch for the cloak to fold",
             Phase::Reveal => "Dodge • fire when the cloak folds",
             Phase::Mark | Phase::Rush => "Rush • step out of the red path",
             Phase::Scatter => "Mist • wait for him to reform",
             Phase::Seal | Phase::Burst => "Blood seal • leave the circle",
+            Phase::Recover if !aiming => "Exposed • aim at Vale",
             Phase::Recover => "Exposed • fire now",
+            Phase::Stalk if !aiming => "Keep moving • aim at Vale",
             Phase::Stalk => "Keep moving • fire at Vale",
             Phase::Ash => "Vale falls to ash",
         }
@@ -209,7 +212,6 @@ impl Game {
         if self.boss.is_none() {
             self.message_left = 0.;
         }
-        self.ready = 0.56;
         self.sound.push(Cue::Fire);
         self.flash = FLASH_TIME;
         self.cooldown = SHOT_TIME;
@@ -419,47 +421,17 @@ impl Game {
     }
 
     pub fn update_combat(&mut self, i: &Input, dt: f32) {
-        self.ready = (self.ready - dt).max(0.);
         self.foe.dissolve = (self.foe.dissolve - dt).max(0.);
         if self.foe.hp == 0 {
             self.foe.hit = (self.foe.hit - dt).max(0.);
         }
-        let target = self.foe_position();
-        let view = shot::rig(self);
-        self.reticle = if self.aiming {
+        let aiming = self.aim_active();
+        if aiming {
             let p = self.player + self.facing * self.aim_range;
-            let at = view.project(shot::point(p, 1.17, self.scene));
-            at + Vec2::Y * self.aim_height
-        } else if let Some(pixel) = i.mouse.filter(|_| !i.space) {
-            if self.lens == 0. && !i.hud_button() && (i.click || self.show_reticle()) {
-                let offset = if self.over_foe(pixel / 3.) {
-                    target - self.player
-                } else {
-                    self.cursor_offset(pixel / 3.)
-                };
-                if offset.length_squared() > 0.05 {
-                    self.facing = offset.normalize_or(self.facing);
-                }
-            }
-            pixel / 3.
-        } else {
-            let to = target - self.player;
-            if i.space
-                && self.foe.hp > 0
-                && (self.foe.alert || self.facing.dot(to.normalize_or_zero()) > 0.66)
-            {
-                self.facing = to.normalize_or(self.facing);
-                shot::target(self, target).0
-            } else {
-                view.project(shot::point(
-                    self.player + self.facing * 2.8,
-                    1.17,
-                    self.scene,
-                ))
-            }
+            let at = shot::rig(self).project(shot::point(p, 1.17, self.scene));
+            self.reticle = (at + Vec2::Y * self.aim_height).clamp(vec2(2., 2.), vec2(477., 267.));
         }
-        .clamp(vec2(2., 2.), vec2(477., 267.));
-        let fired = self.armed() && (i.click || i.space) && self.cooldown == 0.;
+        let fired = aiming && (i.click || i.space) && self.cooldown == 0.;
         if fired {
             self.shoot();
         }

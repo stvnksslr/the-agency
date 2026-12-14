@@ -28,9 +28,9 @@ const RUN: &[Action] = {
     &[
         Wait(0.64),
         Mark("01-house"),
-        Wait(3.98),
+        Wait(4.18),
         Mark("02-arrival"),
-        Wait(3.31),
+        Wait(3.11),
         Mark("03-court"),
         Go(1.82, 6.72),
         Aim(0.91),
@@ -262,6 +262,7 @@ impl Driver {
     fn combat(&mut self, g: &Game, i: &mut Input, dt: f32) -> Option<&'static str> {
         let mut label = None;
         self.since_shot += dt;
+        i.mouse = Some(shot::target(g, g.foe_position()).0 * 3.);
         if let Some(b) = g.boss {
             if self.phase != Some(b.phase) {
                 self.phase = Some(b.phase);
@@ -270,21 +271,19 @@ impl Driver {
                     if across.dot(vec2(0., 3.9) - g.player) < 0. {
                         across = -across;
                     }
-                    self.dodge = direction(g, across);
+                    self.dodge = across;
                 } else if b.phase == Phase::Seal {
                     let center = vec2(0., 3.94) - g.player;
-                    self.dodge = direction(
-                        g,
-                        if center.length() > 1. {
-                            center
-                        } else {
-                            Vec2::X
-                        },
-                    );
+                    self.dodge = if center.length() > 1. {
+                        center
+                    } else {
+                        Vec2::X
+                    };
                 }
             }
             if matches!(b.phase, Phase::Mark | Phase::Seal) && (0.24..0.90).contains(&b.elapsed) {
-                i.axis = self.dodge;
+                // Keep moving across the mark as the view pulls back.
+                i.axis = direction(g, self.dodge);
                 i.run = b.phase == Phase::Seal;
             }
             label = match b.phase {
@@ -298,24 +297,13 @@ impl Driver {
                 _ if g.foe.hp <= 4 => self.once(4, "40-duel"),
                 _ => None,
             };
-            i.mouse = Some(shot::target(g, g.foe_position()).0 * 3.);
             if b.phase == Phase::Reveal && b.elapsed < 0.76 {
                 i.axis = Vec2::Y;
             }
-            i.aim = b.phase == Phase::Reveal && (0.36..0.91).contains(&b.fraction());
-            if !g.phased() && self.since_shot > 0.58 && g.on_target(i.mouse.unwrap() / 3.) {
-                i.click = true;
-                self.since_shot = 0.;
-            }
+            i.aim = b.exposed() || b.phase == Phase::Reveal && b.fraction() >= 0.36;
         } else {
-            let close = g.scene == Scene::Vacant && self.time < 2.56;
-            i.aim = close;
-            i.mouse = Some(shot::target(g, g.foe_position()).0 * 3.);
-            if self.time > 0.69 && self.since_shot > 0.51 && (!close || g.on_target(g.reticle)) {
-                i.click = true;
-                self.since_shot = 0.;
-            }
-            if close && self.time > 0.58 {
+            i.aim = true;
+            if g.scene == Scene::Vacant && self.time > 0.58 {
                 label = self.once(5, "12-witness");
             }
             if g.flash > 0. && g.last_hit && g.foe.hp == 2 {
@@ -325,6 +313,18 @@ impl Driver {
                     self.once(7, "25-zombie")
                 };
             }
+        }
+        let interval = if g.boss.is_some() { 0.58 } else { 0.51 };
+        // Let the recording show the shoulder view before each shot.
+        if i.aim
+            && g.aim_active()
+            && g.lens == 1.
+            && self.time > 0.69
+            && self.since_shot > interval
+            && g.on_target(g.reticle)
+        {
+            i.click = true;
+            self.since_shot = 0.;
         }
         label
     }

@@ -62,8 +62,8 @@ pub fn rig(g: &Game) -> Rig {
             // Start on the upper windows. Descend just enough for the car
             // to lead the eye across the pools of light at street level.
             let q = t / STREET;
-            center = point(vec2(-1.33 + q * 1.12, 1.32), 7.23 - 1.37 * q, g.scene);
-            yaw = (-13. + 2.8 * q).to_radians();
+            center = point(vec2(-3.83 + q * 3.31, 1.32), 7.23 - 1.37 * q, g.scene);
+            yaw = (-9.0 - 1.2 * q).to_radians();
             tilt = (7.4 + 1.9 * q).to_radians();
             height = 11.45 - 1.55 * q;
             distance = 16.8;
@@ -85,20 +85,22 @@ pub fn rig(g: &Game) -> Rig {
             let out = ease(t, 5.83, HANDOFF - 0.04);
             let q = ease(t, DRIVER - 0.55, 5.88);
             let focus = point(
-                PARKED + vec2(-0.31 + q * 0.453, 1.05),
-                0.887 + q * 0.046,
+                PARKED + vec2(-0.313 + 0.614 * ease(t, 4.57, 5.96), 1.209),
+                1.002 - 0.215 * ease(t, 3.234, 4.026) + 0.143 * ease(t, 4.11, 4.92),
                 g.scene,
             );
             center = focus.lerp(center, out);
-            yaw = (48. - 6.2 * q - 29. * ease(t, 4.55, 6.53))
+            yaw = (29. + 18. * ease(t, 2.87, 4.22) - 59. * ease(t, 4.79, 6.19))
                 .to_radians()
                 .lerp(yaw, out);
-            tilt = (13.5 - 5.68 * q).to_radians().lerp(tilt, out);
-            height = (1.416 + 0.061 * q).lerp(height, out);
-            // Place the near plane in front of the foreground bollards.
-            // The perspective eye behind it stays fixed during the close-up.
-            distance = (2.73 - 0.66 * q).lerp(distance, out);
-            k = ((2.73 - 0.66 * q) / 9.4) * (1. - out);
+            tilt = (13.24 - 5.47 * q).to_radians().lerp(tilt, out);
+            height = (1.101 + 0.291 * ease(t, 3.62, 4.82) + 0.188 * ease(t, 4.9, 5.93))
+                .lerp(height, out);
+            // Keep the near plane behind the posts throughout the pullback.
+            // The virtual perspective eye stays at 10.1 m for the exit.
+            let near = 4.85_f32;
+            distance = near.lerp(distance, out);
+            k = (near / 10.1) * (1. - out);
         }
     }
 
@@ -160,6 +162,13 @@ fn wrap(a: f32) -> f32 {
 // The art was drawn with a slight rightward turn relative to the camera.
 pub fn shoulder() -> f32 {
     bearing((ANCHOR - FOOT).xz())
+}
+
+/// Project the point straight ahead in the settled camera. A pan rotates
+/// the camera and subject together, so this is independent of room and yaw.
+pub fn witness_center(view: &Rig, range: f32) -> Vec2 {
+    let axis = (ANCHOR - FOOT).with_y(0.).normalize();
+    view.project(FOOT + axis * range + Vec3::Y * 1.17)
 }
 
 impl Game {
@@ -243,6 +252,19 @@ impl Game {
         }
         let close = self.armed() && (i.aim || self.latched);
         let base = yaw(self.outdoor()) + 3.5_f32.to_radians();
+        // The head leads the coat slightly through a pan. This affects the
+        // drawing only. Keep the camera and cursor response immediate.
+        if self.instant || self.lens == 0. {
+            self.turn_lean = 0.;
+        } else if dt > 0. {
+            let speed = if close {
+                i.look.x * TURN_PER_PIXEL / dt
+            } else {
+                0.
+            };
+            let weight = 1. - (-12. * dt).exp();
+            self.turn_lean = self.turn_lean.lerp((speed / 1.65).clamp(-1., 1.), weight);
+        }
         if close && !self.aiming && self.lens == 0. {
             let focus = self.initial_aim(if i.aim { i.mouse.map(|m| m / 3.) } else { None });
             self.pan = base + wrap(shoulder() - bearing(focus) - base);
@@ -250,7 +272,12 @@ impl Game {
             self.aim_height = 0.;
         } else if close {
             self.pan -= i.look.x * TURN_PER_PIXEL;
-            self.aim_height = (self.aim_height + i.look.y * 0.24).clamp(-112., 83.);
+            // Keep all four ticks in view, including their expanded pose.
+            // Limit the input here so reversing immediately moves the mark.
+            let y = witness_center(&Rig::at(1.), self.aim_range).y;
+            let low = (-112_f32).max(17. - y);
+            let high = 83_f32.min(252. - y);
+            self.aim_height = (self.aim_height + i.look.y * 0.24).clamp(low, high);
         }
         // Normalize at the endpoint only. Reversing mid-move retraces the
         // same arc, even when the cursor originally pointed behind us.
@@ -321,6 +348,39 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn head_leads_turns_without_changing_the_camera_or_reduced_motion() {
+        let mut g = Game::default();
+        g.scene = Scene::Crime;
+        g.player = ENTRY;
+        g.lens = 1.;
+        g.aiming = true;
+        let mut instant = g.clone();
+        instant.instant = true;
+        let mut input = crate::game::Input {
+            aim: true,
+            ..default()
+        };
+        for n in 0..90 {
+            input.look.x = match n {
+                0..30 => 10.,
+                30..60 => -10.,
+                _ => 0.,
+            };
+            g.update_view(&input, 1. / 60.);
+            instant.update_view(&input, 1. / 60.);
+            assert_eq!(rig(&g).transform, rig(&instant).transform);
+            assert_eq!(instant.turn_lean, 0.);
+            if n == 29 {
+                assert!(g.turn_lean > 0.9);
+            }
+            if n == 59 {
+                assert!(g.turn_lean < -0.9);
+            }
+        }
+        assert!(g.turn_lean.abs() < 0.01);
     }
 
     #[test]

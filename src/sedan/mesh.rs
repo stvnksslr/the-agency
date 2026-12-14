@@ -21,6 +21,16 @@ pub(super) fn linear(c: Ink, opacity: f32) -> [f32; 4] {
 }
 
 impl Skin {
+    #[cfg(test)]
+    pub fn bounds(&self) -> impl Iterator<Item = (Vec3, Vec3)> + '_ {
+        self.points.as_chunks::<4>().0.iter().map(|quad| {
+            let points = quad.iter().copied().map(Vec3::from);
+            (
+                points.clone().reduce(Vec3::min).unwrap(),
+                points.reduce(Vec3::max).unwrap(),
+            )
+        })
+    }
     pub fn face(&mut self, corners: [Vec3; 4], color: Ink) {
         self.rgba(corners, [linear(color, 1.); 4])
     }
@@ -70,6 +80,21 @@ impl Skin {
         }
     }
 
+    /// Project the shared four-pixel ink pattern only for the final part
+    /// of the camera move. Everything else uses a single opaque texel.
+    pub fn screen_mesh(self, project: Option<impl Fn(Vec3) -> Vec2>) -> Mesh {
+        let uv = if let Some(project) = project {
+            self.points
+                .iter()
+                .map(|pt| (project(Vec3::from(*pt)) / 4.).to_array())
+                .collect()
+        } else {
+            vec![[0.125, 0.125]; self.points.len()]
+        };
+        self.mesh()
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+    }
+
     pub fn mesh(self) -> Mesh {
         let len = self.points.len();
         Mesh::new(
@@ -99,5 +124,93 @@ impl Skin {
             entity.insert(crate::light::Exposure(0.48));
         }
         entity.id()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        arrival,
+        game::PARKED,
+        lot,
+        sedan::{body, cabin},
+    };
+
+    // Look through the near side along +Z. A stationary sheet of paint
+    // or glass in the aperture would also occlude the driver on the way out.
+    fn covered(s: &Skin, p: Vec2, near: f32) -> bool {
+        s.triangles.as_chunks::<3>().0.iter().any(|tri| {
+            let vertex = |i: usize| Vec3::from(s.points[tri[i] as usize]);
+            let a = vertex(0);
+            let b = vertex(1) - a;
+            let c = vertex(2) - a;
+            let det = b.xy().perp_dot(c.xy());
+            if det.abs() < 1e-7 {
+                return false;
+            }
+            let delta = p - a.xy();
+            let u = delta.perp_dot(c.xy()) / det;
+            let v = b.xy().perp_dot(delta) / det;
+            u >= 0. && v >= 0. && u + v <= 1. && (near..1.01).contains(&(a.z + u * b.z + v * c.z))
+        })
+    }
+
+    #[test]
+    fn only_the_hinged_assembly_fills_the_aperture() {
+        let mut shell = Skin::default();
+        let mut glass = Skin::default();
+        body::coachwork(&mut shell);
+        body::finish(&mut shell);
+        cabin::build(&mut shell, &mut glass);
+        let mut door = Skin::default();
+        let mut pane = Skin::default();
+        cabin::front_door(&mut door, &mut pane, 1.);
+        let mut open = Skin::default();
+        for mesh in [&door, &pane] {
+            for quad in mesh.points.as_chunks::<4>().0 {
+                let swung = quad.map(|p| arrival::door_point(arrival::OPEN, Vec3::from(p)));
+                open.face(swung, VOID);
+            }
+        }
+        for (y, left, near) in [
+            (0.411, -0.918, 0.799),
+            (0.634, -0.888, 0.799),
+            (0.821, -0.862, 0.796),
+            (1.052, -0.697, 0.752),
+            (1.246, -0.484, 0.705),
+            (1.339, -0.354, 0.686),
+        ] {
+            for i in 0..=10 {
+                let p = vec2(left + (0.052 - left) * i as f32 / 10., y);
+                assert!(
+                    !covered(&shell, p, near) && !covered(&glass, p, near),
+                    "fixed panel at {p:?}"
+                );
+                assert!(
+                    covered(if y > 0.91 { &pane } else { &door }, p, near),
+                    "hole at {p:?}"
+                );
+                // Inspect the opening through the thickness of the body.
+                if p.x > arrival::HINGE.x + 0.285 {
+                    assert!(!covered(&open, p, near), "opening blocked at {p:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn closed_car_and_mirrors_fit_the_bridge() {
+        let mut shell = Skin::default();
+        let mut glass = Skin::default();
+        body::coachwork(&mut shell);
+        body::finish(&mut shell);
+        cabin::build(&mut shell, &mut glass);
+        cabin::front_door(&mut shell, &mut glass, 1.);
+        let start = PARKED.x + arrival::remaining(0.);
+        for [x, _, z] in shell.points.into_iter().chain(glass.points) {
+            assert!(start + x < lot::PORTAL);
+            assert!(z.abs() + 0.19 < lot::BRIDGE_HALF);
+        }
     }
 }

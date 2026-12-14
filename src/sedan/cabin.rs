@@ -89,6 +89,7 @@ fn trim(s: &mut Skin, points: [Vec3; 4], side: f32) {
         let b = points[(i + 1) % 4];
         let shift = Vec3::Z * side;
         s.bead(a, b, 0.024, BLACK);
+        s.bead(a - shift * 0.021, b - shift * 0.021, 0.012, 0x435565);
         s.bead(a + shift * 0.014, b + shift * 0.014, 0.015, 0x31455a);
         s.bead(
             a + shift * 0.026,
@@ -268,7 +269,6 @@ fn windows(s: &mut Skin, pane: &mut Skin) {
             let top = vec3(x1, 1.441 + 0.012 * arch, u * 0.729);
             base.lerp(top, v)
         };
-        let out = if rear { 1. } else { -1. };
         for i in -6..6 {
             let a = i as f32 / 6.;
             let b = (i + 1) as f32 / 6.;
@@ -333,16 +333,6 @@ fn windows(s: &mut Skin, pane: &mut Skin) {
             );
         }
         if !rear {
-            for u in [-0.83, 0.077] {
-                let tip = vec3(out * 0.025, 0.028, 0.);
-                s.bead(at(u, 0.01), at(u + 0.35, 0.151) + tip, 0.013, BLACK);
-                s.bead(
-                    at(u + 0.033, 0.098) + tip,
-                    at(u + 0.738, 0.212) + tip,
-                    0.014,
-                    BLACK,
-                );
-            }
             s.block(vec3(-0.597, 1.292, 0.), vec3(0.05, 0.076, 0.278), 0x101820);
             s.bead(
                 vec3(-0.635, 1.33, 0.),

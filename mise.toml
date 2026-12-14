@@ -1,3 +1,21 @@
 [tasks.dev]
 description = "Run The Agency • Negative Space"
 run = "cargo run --locked --"
+
+[tasks.web-setup]
+description = "Install the Rust WASM target and matching wasm-bindgen CLI"
+run = "python tools/web.py setup"
+
+[tasks.web-build]
+description = "Build the browser game in dist/web"
+run = "python tools/web.py build"
+
+[tasks.web]
+description = "Build and serve the game at http://127.0.0.1:8000/"
+depends = ["web-build"]
+run = "python -m http.server 8000 --bind 127.0.0.1 --directory dist/web"
+
+[tasks.web-deploy]
+description = "Build and publish the game to GitHub Pages"
+depends = ["web-build"]
+run = "python tools/web.py deploy"

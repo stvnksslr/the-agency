@@ -199,6 +199,10 @@ fn camera_contact_sheets() {
     }
     inspect_apartment(&mut frames);
     presentation(&mut frames);
+    // Keep the two movie edits reproducible and use one Bevy instance for
+    // every GPU proof, including when the suite runs on concurrent threads.
+    assert_eq!(frames.len(), 480);
+    witness_motion(&mut frames);
     assert_eq!(frames.len() % 12, 0);
     let mut app = game_app();
     offscreen(&mut app);
@@ -211,6 +215,91 @@ fn camera_contact_sheets() {
     })
     .add_systems(Update, capture.in_set(CaseSet::Think));
     assert_eq!(run_stage(&mut app), AppExit::Success);
+}
+
+// Approach the lobby in Witness, look up and down while moving, then
+// release. Exercise both extreme elevations using ordinary pointer input.
+fn witness_motion(frames: &mut Vec<Game>) {
+    let mut g = Game::default();
+    let mut audio = sound::FilmAudio::default();
+    let mut driver = playthrough::Driver::default();
+    const DT: f32 = 1. / 30.;
+    loop {
+        let (input, _) = driver.next(&g, DT);
+        // Start before the driver's first camera move. The street still
+        // comes from later in the route, already at the shoulder.
+        if g.scene == Scene::Court && input.aim {
+            break;
+        }
+        audio.preroll(&g);
+        g.tick(&input, DT);
+    }
+    assert_eq!(g.lens, 0.);
+    let cursor = shot::rig(&g).project(shot::point(game::DOOR, 1.17, g.scene)) * 3.;
+    let mut last = Vec2::ZERO;
+    for n in 0..240 {
+        let ease = |s, len| agency_camera_study::lens::smooth((n as f32 - s) / len);
+        let turn = 0.58 * ease(36., 52.) - 0.96 * ease(93., 60.) + 0.38 * ease(161., 39.);
+        // The door's distance determines how much vertical travel fits on
+        // screen. Reverse at the visible limits to finish back at neutral.
+        let center = shot::witness_center(&agency_camera_study::lens::Rig::at(1.), g.aim_range).y;
+        let up = (center - 17.).min(112.);
+        let down = (252. - center).min(83.);
+        let pitch = -up * ease(47., 34.) + (up + down) * ease(97., 51.) - down * ease(167., 31.);
+        let look = vec2(turn / shot::TURN_PER_PIXEL, pitch / 0.24);
+        let axis = match n {
+            37..=60 | 119..=142 => Vec2::NEG_Y,
+            72..=89 => Vec2::X,
+            147..=164 => Vec2::NEG_X,
+            _ => Vec2::ZERO,
+        };
+        g.tick(
+            &Input {
+                aim: (12..220).contains(&n),
+                mouse: Some(cursor),
+                look: look - last,
+                axis,
+                ..default()
+            },
+            DT,
+        );
+        if matches!(n, 85 | 149 | 205) {
+            assert_eq!(g.walking, n != 205);
+            assert!(
+                (g.aim_height - pitch).abs() < 0.01,
+                "frame {n}: {} vs {pitch}",
+                g.aim_height
+            );
+        }
+        last = look;
+        frames.push(g.clone());
+        audio.frame(&g);
+    }
+    assert_eq!(g.lens, 0.);
+    audio.save(Path::new("captures/house-angles/witness.wav"));
+    // Two sheets beyond the eight-second take. Look for wrist or shoulder
+    // breaks at short focus, and check the same silhouette under room lights.
+    for (scene, range) in [
+        (Scene::Crime, 1.45),
+        (Scene::Studio, 1.85),
+        (Scene::Basement, 3.15),
+        (Scene::Vacant, 9.),
+    ] {
+        for (i, height) in [-112., -62., -22., 0., 38., 83.].into_iter().enumerate() {
+            let mut g = view(scene, vec2(0., 4.28), 0., 1.);
+            g.aim_range = range;
+            g.aim_height = height;
+            g.clock = if i == 4 { 3.24 } else { 7.25 };
+            g.tick(
+                &Input {
+                    aim: true,
+                    ..default()
+                },
+                0.,
+            );
+            frames.push(g);
+        }
+    }
 }
 
 // Keep the original 396 review frames stable for the short edit. The sheets

@@ -33,6 +33,8 @@ mod stage;
 mod ui;
 mod weather;
 use agency_camera_study::lens::{H, W};
+#[cfg(any(test, not(target_arch = "wasm32")))]
+use bevy::window::{Monitor, PrimaryMonitor};
 use bevy::{
     app::{AppExit, PluginGroupBuilder, ScheduleRunnerPlugin},
     camera::{RenderTarget, visibility::RenderLayers},
@@ -41,8 +43,8 @@ use bevy::{
     prelude::*,
     render::{RenderPlugin, render_resource::TextureFormat},
     window::{
-        CursorGrabMode, CursorOptions, ExitCondition, Monitor, MonitorSelection, PresentMode,
-        PrimaryMonitor, PrimaryWindow, WindowMode, WindowResolution,
+        CursorGrabMode, CursorOptions, ExitCondition, MonitorSelection, PresentMode, PrimaryWindow,
+        WindowMode, WindowResolution,
     },
     winit::WinitPlugin,
 };
@@ -91,7 +93,10 @@ fn offscreen(app: &mut App) {
 }
 
 fn main() -> AppExit {
+    #[cfg(not(target_arch = "wasm32"))]
     let args = std::env::args().skip(1).collect::<Vec<_>>();
+    #[cfg(target_arch = "wasm32")]
+    let args = Vec::<String>::new();
     let mut app = game_app();
     if let [what, path] = &args[..]
         && matches!(what.as_str(), "--review" | "--film" | "--arrival")
@@ -115,6 +120,9 @@ fn main() -> AppExit {
         app.add_plugins(plugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "The Agency   /   Negative Space".into(),
+                #[cfg(target_arch = "wasm32")]
+                canvas: Some("#game".into()),
+                fit_canvas_to_parent: cfg!(target_arch = "wasm32"),
                 resolution: WindowResolution::new(1440, 810).with_scale_factor_override(1.),
                 present_mode: if check {
                     PresentMode::AutoNoVsync
@@ -130,13 +138,16 @@ fn main() -> AppExit {
         if check {
             app.add_systems(Update, review::step.in_set(CaseSet::Think));
         } else {
-            app.add_systems(Startup, fit_window)
-                .add_systems(Update, play.in_set(CaseSet::Think));
+            #[cfg(not(target_arch = "wasm32"))]
+            app.add_systems(Startup, fit_window);
+            #[cfg(target_arch = "wasm32")]
+            app.add_systems(PostStartup, browser_ready);
+            app.add_systems(Update, play.in_set(CaseSet::Think));
         }
         sound::install(&mut app);
     } else {
         println!(
-            "The Agency  /  Negative Space\nRun without arguments to play. WASD to walk, hold right mouse or toggle Q to aim, click or Space to fire, E to interact, J for case file, Tab for bag, Esc for menu, F11 for fullscreen. T for instant cuts, M for mute, V for sound captions. Adjust music and effects in the pause menu.\n--review DIR renders the case milestones. --window-check DIR uses a muted, hidden window. --film DIR exports every frame at 30 fps. --arrival DIR captures the first eight seconds with sound."
+            "The Agency  /  Negative Space\nRun without arguments to play. WASD to walk, hold right mouse or toggle Q to aim, click or Space to fire while aiming, E to interact, J for case file, Tab for bag, Esc for menu, F11 for fullscreen. T for instant cuts, M for mute, V for sound captions. Adjust music and effects in the pause menu.\n--review DIR renders the case milestones. --window-check DIR uses a muted, hidden window. --film DIR exports every frame at 30 fps. --arrival DIR captures the first eight seconds with sound."
         );
         return if args == ["--help"] || args == ["-h"] {
             AppExit::Success
@@ -228,6 +239,15 @@ fn setup(
         target,
     ));
 }
+
+#[cfg(target_arch = "wasm32")]
+fn browser_ready() {
+    // Keep the cover up while Bevy prepares the renderer and builds the sets.
+    let ready = web_sys::Event::new("agency-ready").unwrap();
+    web_sys::window().unwrap().dispatch_event(&ready).unwrap();
+}
+
+#[cfg(any(test, not(target_arch = "wasm32")))]
 fn fit_window(
     mut window: Single<&mut Window, With<PrimaryWindow>>,
     monitor: Option<Single<&Monitor, With<PrimaryMonitor>>>,
@@ -301,7 +321,7 @@ fn play(
     if pause {
         mouse.reset_all();
     }
-    let looking = g.aiming && g.panel == game::Panel::None && g.field() && locked;
+    let looking = g.aim_active() && locked;
     let d = |a, b| i32::from(keys.pressed(a) || !looking && keys.pressed(b));
     let j = |a, b| i32::from(keys.any_just_pressed([a, b]));
     let arrows = ivec2(
@@ -349,23 +369,28 @@ fn play(
         pause,
     };
     g.tick(&controls, time.delta_secs());
-    let capture = window.focused && g.field() && g.aiming && g.panel == game::Panel::None;
+    let capture = window.focused && g.aim_active();
     if capture && !locked {
         *origin = window.cursor_position();
         cursor.grab_mode = CursorGrabMode::Locked;
     } else if !capture && locked {
         cursor.grab_mode = CursorGrabMode::None;
-        if let Some(start) = origin.take()
+        // Browsers restore the cursor on unlock and disallow pointer warping.
+        if !cfg!(target_arch = "wasm32")
+            && let Some(start) = origin.take()
             && window.focused
         {
             window.set_cursor_position(Some(start));
         }
     }
-    // The Survey reticle replaces the desktop arrow without grabbing it.
-    // Leave the arrow available over controls, black bars and modal panels.
-    let reticle = g.show_reticle() && pos.is_some() && !controls.hud_button();
-    cursor.visible = !window.focused || (!capture && !reticle);
+    // A change to CursorOptions also asks the browser for pointer lock.
+    let visible = !capture;
+    if cursor.visible != visible {
+        cursor.visible = visible;
+    }
     if g.quit {
+        #[cfg(target_arch = "wasm32")]
+        web_sys::window().unwrap().location().reload().unwrap();
         quit.write(AppExit::Success);
     }
 }

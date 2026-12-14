@@ -3,7 +3,6 @@
 //! foot planted. All drawings register at the ear and the ground contact.
 use crate::{game::Game, sidearm};
 use agency_camera_study::{
-    agent::AgentArt,
     ink::*,
     lens::{EAR, FOOT, Rig, smooth},
 };
@@ -193,13 +192,15 @@ struct Survey {
 }
 
 fn survey(g: &Game, view: &Rig) -> Survey {
-    pose(g, view.pitch, view.yaw, g.facing, g.motion)
+    // The large coat includes its own strap and bag all the way down to
+    // the hem. Keep only the moving legs from the walk drawing underneath.
+    pose(g, view.pitch, view.yaw, g.facing, g.motion, g.lens >= CLOSE)
 }
 
 /// Draw the actor as viewed from the other side of the glass. Reverse the
 /// yaw before flipping the drawing so the satchel and hands change sides.
 pub fn reflection(g: &Game, view: &Rig) -> Plate {
-    let mut p = pose(g, view.pitch, -view.yaw, -g.facing, -g.motion).ink;
+    let mut p = pose(g, view.pitch, -view.yaw, -g.facing, -g.motion, false).ink;
     for row in p.px.chunks_mut(p.w as usize) {
         row.reverse();
         for c in row {
@@ -211,7 +212,7 @@ pub fn reflection(g: &Game, view: &Rig) -> Plate {
     p
 }
 
-fn pose(g: &Game, pitch: f32, yaw: f32, facing: Vec2, velocity: Vec2) -> Survey {
+fn pose(g: &Game, pitch: f32, yaw: f32, facing: Vec2, velocity: Vec2, legs_only: bool) -> Survey {
     let mut p = Plate::new(72, 60, 0);
     let rotate = Vec2::from_angle(yaw);
     let face = rotate.rotate(facing);
@@ -228,7 +229,7 @@ fn pose(g: &Game, pitch: f32, yaw: f32, facing: Vec2, velocity: Vec2) -> Survey 
     let swing = if g.walking { angle.sin() } else { 0. };
     let rise = if g.walking { angle.cos() } else { 0. };
     let up = (rise.abs() * if g.running { 2. } else { 1. }).round() as i32;
-    let armed = g.armed() && (g.aiming || g.ready > 0. || g.lens > 0.35 || g.threat());
+    let armed = g.armed() && (g.aiming || g.flash > 0. || g.lens > 0.35);
     let width = if profile {
         1
     } else if side != 0 {
@@ -297,12 +298,34 @@ fn pose(g: &Game, pitch: f32, yaw: f32, facing: Vec2, velocity: Vec2) -> Survey 
         p.line(knee + 1, 42, x + 1, y - 7, 0x241e2a);
         boot(&mut p, x, y, side, lit);
     }
+    if legs_only {
+        return Survey {
+            ink: p,
+            tip: IVec2::ZERO,
+        };
+    }
+    // Bring the hands together as the camera moves in. The mirror keeps
+    // this full-length drawing even when the player sees the close pose.
+    let join = if armed {
+        smooth((g.lens - 0.12) / (CLOSE - 0.12))
+    } else {
+        0.
+    };
+    let elevation = if join > 0. {
+        witness::sightline(g, &Rig::at(1.)).1
+    } else {
+        0.
+    };
+    let kick = if g.flash > 0.06 { 2 } else { 0 };
+    let together = vec2(
+        chest as f32 + 14. * face.x + 7. * (-face.y).max(0.),
+        (18 - up - kick) as f32 + 2. * face.y + 5. * elevation,
+    );
     let arm = |d: i32| {
         let shoulder = ivec2(chest + d * if profile { 3 } else { 7 }, 18 - up);
         let sway = (motion.x * swing * d as f32 * if g.running { 8. } else { 6. }).round() as i32;
         let raised = d == right;
         let hand = if raised && armed {
-            let kick = if g.flash > 0.06 { 2 } else { 0 };
             ivec2(
                 chest
                     + if side != 0 {
@@ -326,6 +349,11 @@ fn pose(g: &Game, pitch: f32, yaw: f32, facing: Vec2, velocity: Vec2) -> Survey 
                 30 - up - reach - sway.abs() / 3 - if g.running { 3 } else { 0 },
             )
         };
+        let hand = hand
+            .as_vec2()
+            .lerp(together + d as f32 * Vec2::X, join)
+            .round()
+            .as_ivec2();
         (shoulder, hand, armed && raised)
     };
     let mut tip = ivec2(chest, 18);
@@ -335,8 +363,9 @@ fn pose(g: &Game, pitch: f32, yaw: f32, facing: Vec2, velocity: Vec2) -> Survey 
         if raised {
             // Foreshorten the small drawing along the same projected
             // heading as the actor. This also registers the flash in a turn.
-            let dx = side * ((face.x.abs() * 6.5).round() as i32).max(3);
-            let dy = (face.y * pitch.sin() * 6.5).round() as i32 - i32::from(g.flash > 0.06);
+            let dx = side * (face.x.abs() * 6.5).max(3. * (1. - join)).round() as i32;
+            let dy = (face.y * pitch.sin() * 6.5 + 2. * elevation * join).round() as i32
+                - i32::from(g.flash > 0.06);
             let (x, y) = sidearm::small(p, b.x, b.y, dx, dy);
             *tip = ivec2(x, y);
         }
@@ -352,7 +381,10 @@ fn pose(g: &Game, pitch: f32, yaw: f32, facing: Vec2, velocity: Vec2) -> Survey 
     if profile && side > 0 {
         satchel(&mut p);
     }
-    draw_arm(&mut p, -near, &mut tip);
+    let both_in_front = front && join > 0.5;
+    if !both_in_front {
+        draw_arm(&mut p, -near, &mut tip);
+    }
     let a = if profile {
         6
     } else if side != 0 {
@@ -486,8 +518,14 @@ fn pose(g: &Game, pitch: f32, yaw: f32, facing: Vec2, velocity: Vec2) -> Survey 
     if !profile || side < 0 {
         satchel(&mut p);
     }
-    draw_arm(&mut p, near, &mut tip);
+    if !both_in_front {
+        draw_arm(&mut p, near, &mut tip);
+    }
     head(&mut p, c + side, EAR_Y - up, side, front, profile, blink(g));
+    if both_in_front {
+        draw_arm(&mut p, -right, &mut tip);
+        draw_arm(&mut p, right, &mut tip);
+    }
     Survey { ink: p, tip }
 }
 
@@ -495,190 +533,8 @@ fn blink(g: &Game) -> bool {
     (g.clock + 1.5) % 4.7 < 0.10
 }
 
-#[derive(Resource)]
-pub struct Art {
-    close: Plate,
-    hand: Plate,
-}
-
-impl Default for Art {
-    fn default() -> Self {
-        let mut close = AgentArt::default().close;
-        refine(&mut close);
-        Self {
-            close,
-            hand: sidearm::hand(),
-        }
-    }
-}
-
-fn refine(p: &mut Plate) {
-    // Broken bands of cool reflected light describe the sweep into the bun.
-    // The few warm edges belong to the same scarf, clasp and hoop as Survey.
-    for (a, b, c, d, ink) in [
-        (48, 52, 55, 36, 0x484054),
-        (55, 36, 70, 23, 0x574962),
-        (58, 44, 64, 36, 0x353344),
-        (70, 23, 83, 18, 0x4a4255),
-        (72, 32, 85, 24, 0x423a50),
-        (95, 16, 111, 17, 0x393142),
-        (115, 17, 125, 21, 0x423746),
-        (84, 44, 98, 31, 0x363145),
-        (98, 31, 111, 25, 0x393145),
-        (99, 40, 106, 34, 0x252434),
-        (87, 60, 84, 68, 0x2c293c),
-        (115, 59, 127, 47, 0x342f42),
-        (127, 47, 130, 36, 0x393245),
-        (123, 61, 134, 52, 0x3c3246),
-        (130, 27, 142, 36, 0x413548),
-        (142, 36, 149, 48, 0x30293d),
-        (113, 79, 126, 67, 0x332c3b),
-        (105, 91, 116, 81, 0x1b1729),
-        (94, 101, 109, 92, 0x2a2030),
-        (147, 58, 143, 67, 0x302639),
-        (40, 82, 55, 76, 0x443b50),
-        (31, 89, 38, 80, 0x433949),
-        (31, 97, 36, 105, 0x322c42),
-        (38, 108, 44, 111, 0x282033),
-        (56, 112, 68, 101, 0x373045),
-        (68, 101, 71, 91, 0x262335),
-        (42, 93, 46, 86, 0x30293e),
-        (74, 77, 80, 86, 0x302c3d),
-        (76, 103, 72, 111, 0x292234),
-    ] {
-        p.line(a, b, c, d, ink);
-    }
-    p.line(66, 21, 81, 15, 0x76553f);
-    p.line(49, 35, 56, 28, 0xffd082);
-    p.line(44, 49, 46, 42, BRASS);
-    p.line(33, 75, 40, 71, 0xb7783a);
-    p.line(25, 95, 26, 100, 0x955634);
-    p.line(44, 70, 54, 67, 0x915029);
-    p.rect(56, 66, 11, 1, 0xffe893);
-    p.rect(57, 69, 12, 1, 0x9e552a);
-    p.dot(72, 67, BONE);
-    p.line(82, 78, 96, 64, 0x272034);
-    p.line(139, 61, 134, 78, HAIR);
-    p.line(137, 66, 139, 83, HAIR);
-    p.line(139, 83, 135, 90, HAIR);
-    // Temple, eyelashes, jaw and reflected amber beneath the ear.
-    p.poly(
-        0x8f492e,
-        &[
-            (135, 79),
-            (144, 71),
-            (149, 71),
-            (148, 84),
-            (146, 91),
-            (141, 97),
-            (136, 96),
-        ],
-    );
-    p.poly(
-        0xca7645,
-        &[
-            (140, 84),
-            (146, 75),
-            (148, 75),
-            (146, 86),
-            (150, 92),
-            (145, 94),
-            (143, 102),
-            (136, 108),
-        ],
-    );
-    p.line(143, 82, 148, 79, 0x4a2528);
-    p.line(145, 84, 150, 83, 0x341c24);
-    p.dot(147, 85, 0xffca84);
-    p.line(148, 89, 150, 92, 0xef9d55);
-    p.line(143, 99, 146, 98, 0x723127);
-    p.line(142, 101, 144, 101, 0xdd8247);
-    p.line(138, 108, 142, 104, 0xe0884b);
-    p.line(132, 109, 136, 106, 0xb96839);
-    p.line(121, 80, 124, 75, 0xffb563);
-    p.line(125, 77, 130, 78, 0x7a3728);
-    p.line(125, 83, 126, 88, 0x8c452c);
-    p.line(123, 84, 125, 90, 0xde874d);
-    p.oval(127, 96, 4, 5, 0x421f22);
-    p.oval(127, 95, 3, 5, 0xd4833a);
-    p.oval(127, 95, 2, 4, GOLD);
-    p.oval(127, 95, 1, 3, 0x692d22);
-    p.line(125, 93, 125, 96, BONE);
-    p.line(127, 99, 129, 98, 0xffefb6);
-    p.poly(
-        0x653028,
-        &[(92, 112), (101, 105), (98, 119), (110, 126), (94, 125)],
-    );
-    p.line(118, 128, 129, 117, 0x914627);
-    p.line(49, 129, 67, 134, 0xffdc89);
-    p.line(78, 134, 95, 133, 0xf49e38);
-    p.line(95, 133, 116, 137, 0xf9ac48);
-    p.line(53, 142, 73, 138, 0xb45224);
-    p.line(76, 138, 97, 140, 0xbc5924);
-    p.line(117, 144, 136, 152, 0x743326);
-    p.line(116, 141, 126, 142, 0xf4a041);
-    p.poly(
-        0xffc960,
-        &[(47, 128), (73, 133), (58, 133), (50, 131), (39, 141)],
-    );
-    p.line(35, 142, 42, 134, 0xffd984);
-    // A dark fold continues under the projecting storm flap. The original
-    // study cropped this side above the bridge pose, leaving a triangular
-    // gap when our camera travels farther in.
-    p.poly(VOID, &[(14, 172), (44, 173), (20, 212), (6, 224), (8, 189)]);
-    p.poly(
-        NAVY,
-        &[(16, 173), (40, 174), (23, 201), (7, 219), (10, 189)],
-    );
-    p.poly(0x254557, &[(14, 176), (28, 176), (20, 183), (11, 196)]);
-    p.poly(0x182e41, &[(9, 201), (23, 184), (32, 181), (8, 211)]);
-    p.line(10, 193, 15, 182, 0x477280);
-    p.line(9, 204, 22, 185, 0x2f5062);
-    p.line(15, 173, 36, 174, 0x152131);
-    p.line(28, 186, 35, 174, 0x476878);
-    p.line(11, 212, 19, 200, 0x567b87);
-    // Folded storm collar, seams, shoulder panel and saddle stitching.
-    for (x, y, dx, dy, c) in [
-        (15, 179, 38, 157, 0x688290),
-        (40, 157, 52, 153, 0x61909a),
-        (63, 154, 115, 158, 0x4b6f7b),
-        (116, 158, 143, 161, 0x36576a),
-        (37, 193, 79, 185, 0x2d505f),
-        (82, 185, 109, 178, 0x355765),
-        (110, 178, 138, 178, 0x2b4b59),
-        (39, 197, 85, 188, 0x0e1c29),
-        (24, 205, 65, 203, 0x091b29),
-        (66, 204, 107, 192, 0x091b29),
-        (24, 209, 70, 205, 0x345765),
-        (71, 205, 109, 194, 0x345765),
-        (28, 219, 44, 215, 0x375963),
-        (74, 236, 117, 209, 0x304f60),
-        (112, 209, 137, 199, 0x3f6070),
-        (123, 241, 146, 216, 0xf8cc83),
-    ] {
-        p.line(x, y, dx, dy, c);
-    }
-    for n in 0..22 {
-        let x = 28 + 4 * n;
-        let y = if n < 11 { 204 - n / 3 } else { 200 - (n - 11) };
-        p.rect(x, y, 2, 1, 0x47717c);
-    }
-    for n in 0..38 {
-        let x = 128 - 2 * n;
-        let y = 256 + 4 * n;
-        p.line(x, y, x - 1, y + 1, 0x805232);
-        p.line(x - 18, y, x - 19, y + 1, 0xffda91);
-    }
-    p.poly(0x41302a, &[(95, 281), (133, 298), (116, 332), (79, 315)]);
-    p.poly(0xbc7737, &[(96, 284), (130, 299), (115, 329), (82, 314)]);
-    p.poly(0xf1bc66, &[(97, 285), (129, 299), (126, 304), (92, 290)]);
-    p.poly(0x604032, &[(99, 292), (123, 303), (113, 322), (90, 311)]);
-    p.poly(0xc6945c, &[(100, 294), (121, 303), (111, 320), (92, 311)]);
-    p.line(96, 286, 84, 312, BONE);
-    p.line(108, 301, 103, 314, 0x67412f);
-    p.line(109, 301, 104, 314, GOLD);
-    p.line(110, 301, 106, 308, BONE);
-}
+mod witness;
+pub use witness::Art;
 
 // Screen-space registration of both sources on the depth-tested character card.
 struct Frame {
@@ -689,36 +545,26 @@ struct Frame {
     sy: f32,
     phase: f32,
     crown: f32,
-    blink: bool,
-    eye_light: bool,
-    bob: Vec2,
-    arm: Vec2,
-    turn: Vec2,
+    close: Option<witness::Pose>,
 }
 
-const HINGE: Vec2 = vec2(74., 67.);
-const ARM_SCALE: f32 = 0.92;
-const PIVOT: Vec2 = vec2(90., 86.);
+// Switch the upper body as one piece at the first point where the
+// portrait has enough pixels for a profile. Both directions use this cut.
+const CLOSE: f32 = 0.54;
+// Both shoulders are in shot partway through the move. Leave space to
+// the left until the edge of the viewport itself crops the far sleeve.
+const PIVOT: Vec2 = vec2(168., 86.);
+
+pub fn canvas() -> Plate {
+    Plate::new(336, 356, 0)
+}
+
 impl Frame {
     fn new(g: &Game, r: &Rig, feet: Vec3) -> Self {
         let head = feet + EAR - FOOT;
         let ear = r.project(head);
         let sole = r.project(feet);
         let density = r.density(head);
-        let phase = std::f32::consts::PI * g.stride;
-        let (sway, bounce) = if g.walking {
-            (phase.sin() * 2.4, phase.cos().abs() * -3.6)
-        } else {
-            (g.clock * 1.4).sin_cos()
-        };
-        let kick = (g.flash / crate::combat::FLASH_TIME).powi(2);
-        let bob = vec2(sway.round(), bounce.round() - kick * 1.5);
-        let elevation = (g.reticle.y - 144.).clamp(-112., 88.);
-        let arm = vec2(
-            93. - kick * 3.,
-            66. + elevation * 0.24 + (g.clock * 2.1).sin() - kick * 4.,
-        );
-        let turn = Vec2::from_angle(elevation * 0.0032 - kick * 0.13);
         Self {
             ear,
             sole,
@@ -727,41 +573,10 @@ impl Frame {
             sy: (sole.y - ear.y) / (SOLE - EAR_Y) as f32,
             phase: g.lens,
             crown: 1. - 0.38 * smooth((g.lens - 0.17) / 0.41),
-            bob,
-            arm,
-            turn,
-            blink: blink(g),
-            eye_light: g.flash > 0.08,
+            close: (g.lens >= CLOSE).then(|| witness::Pose::new(g)),
         }
     }
 
-    // The head, hand and shoulder need detail as soon as they exceed the
-    // walk sprite's native size. Keep the skirt, satchel and legs registered
-    // to the soles until the camera has passed them.
-    fn coverage(&self, dy: f32) -> f32 {
-        let row = 72. + dy * 504. / self.density;
-        let start = 0.515 + 0.142 * smooth((row - 193.) / 270.);
-        smooth((self.phase - start) / 0.068)
-    }
-    fn near(&self, art: &Art, xy: Vec2) -> Ink {
-        let at = xy * (504. / self.density) - self.bob;
-        let h = (at.y + 72.).floor() as i32;
-        let u = (at.x + 102.).floor() as i32;
-        if (145..149).contains(&u) && (84..86).contains(&h) {
-            if self.blink {
-                return if h == 85 { 0x8f492e } else { 0xca7645 };
-            }
-            if self.eye_light && h == 85 && u == 147 {
-                return 0xfff7db;
-            }
-        }
-        let body = art.close.get(u, h.min(art.close.h - 1));
-        if body != 0 {
-            return body;
-        }
-        let uv = vec2(self.turn.x, -self.turn.y).rotate(at - self.arm) / ARM_SCALE + HINGE;
-        art.hand.get(uv.x.floor() as i32, uv.y.floor() as i32)
-    }
     fn far(&self, pose: &Survey, xy: Vec2) -> Ink {
         let shift = (self.sole.x - self.ear.x) * (xy.y / (self.sole.y - self.ear.y)).clamp(0., 1.);
         let u = (X as f32 + 0.5 + (xy.x - shift) / self.sx).floor() as i32;
@@ -782,6 +597,9 @@ struct Lighting {
     warm: f32,
     cool: f32,
     side: i32,
+    shadow: f32,
+    practical: Ink,
+    sky: Ink,
     flash: f32,
 }
 
@@ -793,34 +611,46 @@ impl Lighting {
             .into_iter()
             .min_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))
             .unwrap();
-        let intensity = smooth(1. - delta.length() / 5.3);
+        let distance = delta.length();
+        let intensity = smooth(1. - distance / 5.3);
         let warm = (intensity * 8.).round() / 8.;
         let cool = if g.outdoor() {
             1. - 0.77 * warm
         } else {
             0.42 * (1. - warm)
         };
-        let side = if Vec2::from_angle(r.yaw).rotate(delta).x >= 0. {
-            1
+        let local = Vec2::from_angle(r.yaw).rotate(delta);
+        let side = if local.x >= 0. { 1 } else { -1 };
+        // At the shoulder the camera sees the unlit back of the coat.
+        // A lamp behind the camera can still pick out the facing planes.
+        let back = (local.y / distance.max(0.5)).max(0.);
+        let shadow = smooth((g.lens - CLOSE) / 0.36) * (0.54 - 0.31 * intensity * back);
+        let (practical, sky) = if g.lens < CLOSE {
+            (0xffb85a, 0x79b7cf)
         } else {
-            -1
+            use crate::game::Scene::*;
+            match g.scene {
+                Studio => (0xff6a38, 0xd68795),
+                Vacant => (0xffce80, 0x8dbea9),
+                Basement => (0xa2dfd7, 0x77b6c6),
+                Court => (0xffbb5b, 0x97ccf5),
+                _ => (0xffb85a, 0x89b4d8),
+            }
         };
         Self {
             warm,
             cool,
             side,
+            shadow,
+            practical,
+            sky,
             flash: (g.flash / crate::combat::FLASH_TIME).powi(2),
         }
     }
 
     fn apply(&self, p: &mut Plate, start: IVec2, end: IVec2, frame: &Frame) {
-        let scale = 504. / frame.density;
-        let flash_at = frame.arm
-            + frame.bob
-            + frame
-                .turn
-                .rotate(vec2(sidearm::TIP.0 as f32, sidearm::TIP.1 as f32) - HINGE)
-                * ARM_SCALE;
+        let scale = witness::DENSITY / frame.density;
+        let flash_at = frame.close.as_ref().map_or(Vec2::ZERO, witness::Pose::tip);
         for y in start.y..end.y {
             for x in start.x..end.x {
                 let mut c = p.get(x, y);
@@ -842,19 +672,33 @@ impl Lighting {
                 let value = (((c >> 16) & 255) + ((c >> 8) & 255) + (c & 255)) as f32 / 765.;
                 let k = self.warm * upper;
                 c = mix(c, 0x39759d, self.cool * (0.032 + 0.107 * value));
-                c = mix(c, 0xffb562, k * value * 0.245);
+                if frame.close.is_some() {
+                    // Carry the practical's colour across the lit planes,
+                    // leaving the deep side of the wool and hair in shadow.
+                    let sheen = (value * 2.1 - 0.34).clamp(0., 0.72);
+                    let facing = (0.5 + uv.x * self.side as f32 / 155.).clamp(0., 1.);
+                    c = mix(c, self.sky, sheen * self.cool * (0.34 - 0.24 * facing));
+                    c = mix(
+                        c,
+                        self.practical,
+                        k * (0.12 * value + 0.35 * sheen * facing),
+                    );
+                    c = mix(c, 0x060914, self.shadow * (1. - 0.34 * sheen));
+                } else {
+                    c = mix(c, 0xffb562, k * value * 0.245);
+                }
                 if glancing {
                     c = mix(
                         c,
-                        0x79b7cf,
-                        self.cool * upper * if top { 0.54 } else { 0.30 },
+                        self.sky,
+                        self.cool * upper * (1. - self.shadow) * if top { 0.54 } else { 0.30 },
                     );
                 }
                 if top || lit {
-                    c = mix(c, 0xffb85a, k * if top && lit { 0.82 } else { 0.49 });
+                    c = mix(c, self.practical, k * if top && lit { 0.82 } else { 0.49 });
                 }
                 if self.flash > 0. {
-                    let near = if frame.phase > 0.54 {
+                    let near = if frame.close.is_some() {
                         ((1. - uv.distance(flash_at) / 199.).clamp(0., 1.) * 6.).round() / 6.
                     } else if uv.y < 190. {
                         0.62
@@ -876,10 +720,8 @@ impl Lighting {
 
 pub fn flash_origin(g: &Game, r: &Rig) -> IVec2 {
     let frame = Frame::new(g, r, crate::shot::point(g.player, 0., g.scene));
-    let tip = if frame.coverage(0.) >= 0.5 {
-        let (x, y) = sidearm::TIP;
-        let hand = frame.turn.rotate(vec2(x as f32, y as f32) - HINGE) * ARM_SCALE + frame.arm;
-        (hand + frame.bob) * frame.density / 504.
+    let tip = if let Some(close) = frame.close {
+        close.tip() * frame.density / witness::DENSITY
     } else {
         let delta = (survey(g, r).tip - ivec2(X, EAR_Y)).as_vec2();
         let dy = (delta.y + 0.5) * frame.sy * if delta.y < 0. { frame.crown } else { 1. };
@@ -892,24 +734,26 @@ pub fn flash_origin(g: &Game, r: &Rig) -> IVec2 {
 
 pub fn card(g: &Game, r: &Rig, feet: Vec3, art: &Art) -> (Plate, Transform) {
     let frame = Frame::new(g, r, feet);
-    let pose = (frame.phase < 0.73).then(|| survey(g, r));
-    let mut image = Plate::new(256, 400, 0);
+    let walk = (frame.phase < 0.73).then(|| survey(g, r));
+    let bust = frame.close.as_ref().map(|pose| (pose, pose.sleeve()));
+    let scale = witness::DENSITY / frame.density;
+    let mut image = canvas();
     let corner = frame.ear.round() - PIVOT;
     let start = (-corner).as_ivec2().max(IVec2::ZERO);
     let end = (ivec2(480, 270) - corner.as_ivec2()).min(ivec2(image.w, image.h));
     for y in start.y..end.y {
-        let coverage = frame.coverage(y as f32 + 0.5 - PIVOT.y);
         for x in start.x..end.x {
-            let raw = vec2(x as f32, y as f32);
-            let xy = raw + 0.5 - PIVOT;
-            let pixel = (corner + raw).as_ivec2();
-            let c = if let Some(pose) = &pose
-                && threshold(pixel.x, pixel.y) >= coverage
-            {
-                frame.far(pose, xy)
+            let xy = vec2(x as f32, y as f32) + 0.5 - PIVOT;
+            let mut c = if let Some((pose, sleeve)) = &bust {
+                pose.sample(art, sleeve, xy * scale)
             } else {
-                frame.near(art, xy)
+                0
             };
+            if c == 0
+                && let Some(pose) = &walk
+            {
+                c = frame.far(pose, xy);
+            }
             if c != 0 {
                 image.dot(x, y, c);
             }
@@ -943,13 +787,8 @@ mod tests {
     };
 
     #[test]
-    fn near_coat_stays_solid_under_the_storm_flap() {
+    fn near_shoulder_fills_the_lower_left_through_the_aim_arc() {
         let art = Art::default();
-        for y in 173..=224 {
-            for x in 15..=146 {
-                assert_ne!(art.close.get(x, y), 0, "coat gap at ({x},{y})");
-            }
-        }
         let mut g = Game::default();
         g.scene = Scene::Lobby;
         g.player = MARK;
@@ -960,15 +799,111 @@ mod tests {
             g.walking = n >= 8;
             g.stride = n as f32 / 4.;
             g.clock = n as f32 * 0.39;
-            let rig = shot::rig(&g);
-            let (ink, _) = card(&g, &rig, feet, &art);
-            let corner = (Frame::new(&g, &rig, feet).ear.round() - PIVOT).as_ivec2();
-            for y in 224..270 {
-                for x in 0..114 {
-                    assert_ne!(
-                        ink.get(x - corner.x, y - corner.y),
-                        0,
-                        "background showing under shoulder at ({x},{y}) on {n}"
+            g.turn_lean = (g.clock * 3.).sin();
+            for height in [-112., 0., 83.] {
+                g.aim_height = height;
+                let rig = shot::rig(&g);
+                let (ink, _) = card(&g, &rig, feet, &art);
+                let corner = (Frame::new(&g, &rig, feet).ear.round() - PIVOT).as_ivec2();
+                // The near sleeve exits at the bottom. A side-on elbow
+                // exposes a triangular patch of floor under the forearm.
+                for y in 224..270 {
+                    let end = if y < 244 { 169 } else { 180 };
+                    for x in 0..end {
+                        assert_ne!(
+                            ink.get(x - corner.x, y - corner.y),
+                            0,
+                            "background under shoulder at ({x},{y}), sample {n}, elevation {height}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn camera_travel_never_crops_a_sleeve_inside_the_viewport() {
+        let art = Art::default();
+        let mut g = Game::default();
+        g.scene = Scene::Crime;
+        g.player = MARK;
+        g.aiming = true;
+        g.walking = true;
+        let feet = shot::point(g.player, 0., g.scene);
+        for (height, lean) in [(-112., 1.), (0., 0.), (83., -1.)] {
+            g.aim_height = height;
+            g.turn_lean = lean;
+            for step in 54..=100 {
+                g.lens = step as f32 / 100.;
+                g.stride = step as f32 * 0.14;
+                let view = shot::rig(&g);
+                let corner = (view.project(feet + EAR - FOOT).round() - PIVOT).as_ivec2();
+                let (ink, _) = card(&g, &view, feet, &art);
+                for x in [0, ink.w - 1] {
+                    if (1..479).contains(&(corner.x + x)) {
+                        assert!(
+                            (0..ink.h).all(|y| ink.get(x, y) == 0),
+                            "sleeve reaches edge {x} at lens {} elevation {height}",
+                            g.lens
+                        );
+                    }
+                }
+                if corner.y > 0 {
+                    assert!((0..ink.w).all(|x| ink.get(x, 0) == 0));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn witness_clears_the_reticle_at_every_focus_distance() {
+        let art = Art::default();
+        let mut g = Game::default();
+        g.scene = Scene::Crime;
+        g.player = MARK;
+        g.foe.hp = 0;
+        g.aiming = true;
+        g.lens = 1.;
+        let feet = shot::point(g.player, 0., g.scene);
+        for distance in [1.45, 1.65, 1.9, 2.5, 3.15, 5., 9.] {
+            g.aim_range = distance;
+            for n in 0..=13 {
+                g.aim_height = -112. + 15. * n as f32;
+                for phase in 0..4 {
+                    g.tick(
+                        &crate::game::Input {
+                            aim: true,
+                            ..default()
+                        },
+                        0.,
+                    );
+                    assert!((17.0..=252.).contains(&g.reticle.y.round()));
+                    g.walking = true;
+                    g.turn_lean = [0., 1., 0., -1.][phase];
+                    g.stride = phase as f32 / 2.;
+                    g.clock = (phase * 17 + n) as f32 * 0.13;
+                    g.flash = if phase == 2 {
+                        crate::combat::FLASH_TIME
+                    } else {
+                        0.
+                    };
+                    let r = shot::rig(&g);
+                    let corner = r.project(feet + EAR - FOOT).round() - PIVOT;
+                    let center = g.reticle.round() - corner;
+                    let (img, _) = card(&g, &r, feet, &art);
+                    // Keep the whole column around the mark clear, even
+                    // when the hand and the reticle are at different heights.
+                    let right = img
+                        .px
+                        .chunks_exact(img.w as usize)
+                        .filter_map(|row| row.iter().rposition(|&c| c != 0))
+                        .max()
+                        .expect("missing investigator") as i32;
+                    assert!(right < img.w - 1, "clipped near card");
+                    assert!(
+                        center.x - right as f32 >= 36.,
+                        "right edge {right} near reticle {center} at range {distance}, elevation {}, stance {phase}",
+                        g.aim_height
                     );
                 }
             }
@@ -1019,7 +954,7 @@ mod tests {
                 g.motion = g.facing;
                 g.walking = (1..=8).contains(&col);
                 g.stride = (col - 1) as f32 / 4.;
-                g.ready = if col == 9 { 0.3 } else { 0. };
+                g.aiming = col == 9;
                 let pose = survey(&g, &shot::rig(&g));
                 let x = 72 * col;
                 let y = 64 * row;

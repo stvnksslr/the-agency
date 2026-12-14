@@ -17,20 +17,20 @@ OUT = DIST / "The-Agency-Windows.zip"
 TARGET = "x86_64-pc-windows-msvc"
 
 
-def read_cargo_metadata():
+def read_cargo_metadata(target=TARGET):
     result = subprocess.check_output(
         ["cargo", "metadata", "--locked", "--format-version", "1",
-         "--filter-platform", TARGET], cwd=ROOT
+         "--filter-platform", target], cwd=ROOT
     )
     return json.loads(result)
 
 
-def collect_notices(metadata):
-    # List the locked Windows dependency graph, including build-time tools.
+def collect_notices(metadata, output_dir=LICENSES, platform="Windows"):
+    # List the locked dependency graph, including build-time tools.
     # Some crates share byte-identical notices. Group those under one heading.
     lines = [
         "The Agency / Negative Space", "",
-        "Rust packages resolved for Windows, including build dependencies.",
+        f"Rust packages resolved for {platform}, including build dependencies.",
         "The license fields and notices below come from the packaged crates.",
         "Each registry package is available at https://crates.io/crates/NAME/VERSION.",
         "",
@@ -54,7 +54,7 @@ def collect_notices(metadata):
                         texts[notice].append(f"{name} / {f.relative_to(folder).as_posix()}")
     for notice, labels in texts.items():
         lines.extend(["", "=" * 72, *labels, "", notice])
-    file = LICENSES / "Rust-dependencies.txt"
+    file = output_dir / "Rust-dependencies.txt"
     file.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return file
 

@@ -187,9 +187,6 @@ impl Input {
     fn menu_button(&self) -> bool {
         self.inside(vec2(1258., 718.), vec2(147., 57.))
     }
-    pub fn hud_button(&self) -> bool {
-        self.bag_button() || self.menu_button() || self.file_button()
-    }
     pub fn grid_cell(&self) -> Option<IVec2> {
         self.mouse
             .map(|p| ((p - GRID.as_vec2()) / CELL as f32).floor().as_ivec2())
@@ -278,7 +275,7 @@ pub struct Game {
     pub latched: bool,
     pub aim_height: f32,
     pub aim_range: f32,
-    pub ready: f32,
+    pub turn_lean: f32,
     pub lens: f32,
     pub pan: f32,
     pub fade: f32,
@@ -337,7 +334,7 @@ impl Default for Game {
             latched: false,
             aim_height: 0.,
             aim_range: 3.15,
-            ready: 0.,
+            turn_lean: 0.,
             lens: 0.,
             pan: 0.,
             fade: 0.,
@@ -374,10 +371,9 @@ impl Game {
     pub fn armed(&self) -> bool {
         self.field() && !self.won() && self.bag.has(Item::Sidearm)
     }
-    pub fn show_reticle(&self) -> bool {
-        self.armed()
-            && self.panel == Panel::None
-            && (self.aiming || self.ready > 0. || self.threat())
+    // The camera can still be over the shoulder after aim is released.
+    pub fn aim_active(&self) -> bool {
+        self.aiming && self.armed() && self.panel == Panel::None
     }
 
     pub fn won(&self) -> bool {
@@ -436,7 +432,7 @@ impl Game {
             self.latched = false;
             self.aim_height = 0.;
         }
-        self.ready = 0.;
+        self.turn_lean = 0.;
         self.walking = false;
         self.running = false;
         self.stride = 0.;
@@ -1083,7 +1079,7 @@ impl Game {
         self.running = self.walking && i.run && !self.aiming;
         self.motion = (self.player - previous).normalize_or_zero();
         if self.walking {
-            if !self.aiming && self.ready == 0. {
+            if !self.aiming && self.flash == 0. {
                 self.facing = self.motion;
             }
             let old = self.stride;

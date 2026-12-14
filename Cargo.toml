@@ -5,9 +5,19 @@ edition = "2024"
 publish = false
 
 [dependencies]
-agency-camera-study = { path = "camera-study" }
-bevy = { version = "=0.20.1", default-features = false, features = ["2d", "bevy_pbr", "bevy_audio", "png"] }
+agency-camera-study = { path = "camera-study", default-features = false }
 ab_glyph = "0.2.32"
+# The browser game draws its own interface. Skip unused text, picking and scene plugins.
+bevy = { version = "=0.20.1", default-features = false, features = [
+    "async_executor", "bevy_audio", "bevy_log", "bevy_pbr", "bevy_sprite_render",
+    "bevy_winit", "png", "webgl2",
+] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+bevy = { version = "=0.20.1", default-features = false, features = ["2d"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-sys = { version = "0.3", features = ["Window", "Location", "Event", "EventTarget"] }
 
 [profile.dev]
 opt-level = 1
@@ -19,3 +29,9 @@ opt-level = 2
 [profile.release]
 strip = true
 opt-level = 2
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1

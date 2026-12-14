@@ -173,7 +173,43 @@ fn harbor(seed: i32) -> Plate {
     p
 }
 
+fn rail(set: &mut Set, a: Vec3, b: Vec3) {
+    let center = (a + b) * 0.5;
+    let size = (b - a).abs();
+    let across = vec3(size.z, 0., size.x).normalize();
+    for (y, h, thickness, base, trim) in [
+        (0.155, 0.31, 0.38, 0x192432, 0x505464),
+        (0.67, 0.055, 0.06, 0x0c1721, 0x5a6871),
+        (1.04, 0.055, 0.06, 0x0c1721, 0x5a6871),
+    ] {
+        set.trim(
+            (center + Vec3::Y * y).to_array(),
+            (size + thickness * across + Vec3::Y * h).to_array(),
+            base,
+            trim,
+        );
+    }
+}
+
+fn stanchion(set: &mut Set, p: Vec3) {
+    set.trim(
+        (p + Vec3::Y * 0.709).to_array(),
+        [0.098, 0.813, 0.098],
+        0x101b25,
+        0x7c7565,
+    );
+    set.block(
+        (p + Vec3::Y * 0.902).to_array(),
+        [0.11, 0.06, 0.11],
+        0xb06736,
+    );
+}
+
 pub fn waterfront(set: &mut Set) {
+    use crate::{
+        game::PARKED,
+        lot::{BRIDGE_END, BRIDGE_HALF},
+    };
     for (seed, wall, x, z, yaw) in [
         (1, Wall::WaterEast, 12., 6., -FRAC_PI_2),
         (2, Wall::WaterWest, -12., 6., FRAC_PI_2),
@@ -182,14 +218,25 @@ pub fn waterfront(set: &mut Set) {
         let angle = Quat::from_rotation_y(yaw);
         let at = |u, y, d| (vec3(LOT + x, 0., z) + angle * vec3(u, y, d)).to_array();
         set.group = Some(wall.root(set.commands));
-        let (horizon, _) = set.panel(harbor(seed), at(0., 3.99, 0.), [24.02, 8.], angle);
+        // Continue the inlet around the east end of the access bridge.
+        let extra = BRIDGE_END - 12.;
+        let (mid, width) = match seed {
+            1 => (at(0., 3.36, -extra), 36.),
+            3 => (at(-extra * 0.5, 3.99, 0.), 24.02 + extra),
+            _ => (at(0., 3.99, 0.), 24.02),
+        };
+        let (horizon, _) = set.panel(
+            harbor(seed),
+            mid,
+            [width, if seed == 1 { 8.04 } else { 8. }],
+            angle,
+        );
         // From above the street we see the distant skyline beyond the roof.
         // Keep the close waterline only for the walkable quay camera.
         set.commands
             .entity(horizon)
             .insert((Wall::Shoreline, crate::light::Exposure(1.86)));
         let depth = if seed == 3 { 1.58 } else { 2.08 };
-        let beam = |w, h, d| if seed == 3 { [w, h, d] } else { [d, h, w] };
         let span = if seed == 3 { 19.84 } else { 11.42 };
         let center = if seed == 1 {
             -0.29
@@ -198,30 +245,41 @@ pub fn waterfront(set: &mut Set) {
         } else {
             0.
         };
-        set.trim(
-            at(center, 0.155, depth),
-            beam(span, 0.31, 0.38),
-            0x192432,
-            0x505464,
-        );
-        for y in [0.67, 1.04] {
-            set.trim(
-                at(center, y, depth),
-                beam(span, 0.055, 0.06),
-                0x0c1721,
-                0x5a6871,
-            );
-        }
         let count = if seed == 3 { 12 } else { 7 };
+        let post = |i: i32| {
+            if seed != 1 {
+                center - span * 0.5 + span * (i as f32 / count as f32)
+            } else if i <= 2 {
+                -z + (PARKED.y - BRIDGE_HALF) * i as f32 / 2.
+            } else {
+                let lane = PARKED.y + BRIDGE_HALF;
+                lane - z + (span - lane) * (i - 4) as f32 / 3.
+            }
+        };
+        let foot = |i| Vec3::from_array(at(post(i), 0., depth));
+        if seed == 1 {
+            // The east rail turns through ninety degrees at each edge of
+            // the road. The sedan and its mirrors pass between the posts.
+            rail(set, foot(0), foot(2));
+            rail(set, foot(4), foot(count));
+            for i in [2, 4] {
+                let start = foot(i);
+                let end = vec3(LOT + BRIDGE_END, 0., start.z);
+                rail(set, start, end);
+                for n in 1..=7 {
+                    stanchion(set, start.lerp(end, n as f32 / 7.));
+                }
+            }
+        } else {
+            rail(set, foot(0), foot(count));
+        }
         for i in 0..=count {
-            let u = center - span * 0.5 + span * (i as f32 / count as f32);
-            set.trim(
-                at(u, 0.709, depth),
-                [0.098, 0.813, 0.098],
-                0x101b25,
-                0x7c7565,
-            );
-            set.block(at(u, 0.902, depth), [0.11, 0.06, 0.11], 0xb06736);
+            if seed == 1 && i == 3 {
+                continue;
+            }
+            let u = post(i);
+            stanchion(set, foot(i));
+
             if i % 4 == 2 {
                 set.trim(
                     at(u, 1.515, depth + 0.26),

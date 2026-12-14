@@ -4967,6 +4967,7 @@ dependencies = [
  "ab_glyph",
  "agency-camera-study",
  "bevy",
+ "web-sys",
 ]
 
 [[package]]
