@@ -144,8 +144,8 @@
       }
       // Compile while the title is visible. Start Bevy and Web Audio on the click.
       const [{ default: init }, module] = await Promise.all([
-        import("./game.js?v=c13113f8d1d523f5"),
-        WebAssembly.compileStreaming(fetch("./game_bg.wasm?v=c13113f8d1d523f5")),
+        import("./game.js?v=578255380a932212"),
+        WebAssembly.compileStreaming(fetch("./game_bg.wasm?v=578255380a932212")),
       ]);
       start.textContent = "Start case →";
       start.disabled = false;
