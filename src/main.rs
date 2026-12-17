@@ -147,7 +147,7 @@ fn main() -> AppExit {
         sound::install(&mut app);
     } else {
         println!(
-            "The Agency  /  Negative Space\nRun without arguments to play. WASD to walk, hold right mouse or toggle Q to aim, click or Space to fire while aiming, E to interact, J for case file, Tab for bag, Esc for menu, F11 for fullscreen. T for instant cuts, M for mute, V for sound captions. Adjust music and effects in the pause menu.\n--review DIR renders the case milestones. --window-check DIR uses a muted, hidden window. --film DIR exports every frame at 30 fps. --arrival DIR captures the first eight seconds with sound."
+            "The Agency  /  Negative Space\nRun without arguments to play. WASD to walk, Shift to run, hold C to creep. Hold right mouse or toggle Q to aim, click or Space to fire while aiming, R to reload, F to strike up close. E to interact, J for case file, Tab for bag, Esc for menu, F11 for fullscreen. T for instant cuts, M for mute, V for sound captions. Adjust music and effects in the pause menu.\n--review DIR renders the case milestones. --window-check DIR uses a muted, hidden window. --film DIR exports every frame at 30 fps. --arrival DIR captures the first eight seconds with sound."
         );
         return if args == ["--help"] || args == ["-h"] {
             AppExit::Success
@@ -170,6 +170,7 @@ fn run_stage(app: &mut App) -> AppExit {
             Update,
             (
                 stage::apply,
+                rooms::supplies,
                 architecture::reveal,
                 sedan::move_car,
                 sedan::driver::perform,
@@ -340,6 +341,7 @@ fn play(
             j(KeyS, ArrowDown) - j(KeyW, ArrowUp),
         ),
         run: keys.any_pressed([ShiftLeft, ShiftRight]),
+        creep: keys.pressed(KeyC),
         accept: keys.any_just_pressed([KeyE, Enter, NumpadEnter]),
         space: keys.just_pressed(Space),
         back: keys.just_pressed(Escape),
@@ -350,6 +352,8 @@ fn play(
         bag: keys.any_just_pressed([Tab, KeyI]),
         use_item: keys.just_pressed(KeyU),
         turn: keys.just_pressed(KeyR),
+        reload: keys.just_pressed(KeyR),
+        strike: keys.just_pressed(KeyF),
         combine: keys.just_pressed(KeyC),
         toggle_view: keys.just_pressed(KeyQ),
         aim: mouse.pressed(MouseButton::Right),

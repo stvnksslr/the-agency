@@ -14,6 +14,7 @@ const STEP: u64 = 20160; // 420 ms, an eighth note at the case tempo
 pub(super) struct Theme {
     tension: f32,
     combat: f32,
+    pulse: f32,
     rage: f32,
     report: bool,
     lost: bool,
@@ -46,6 +47,13 @@ impl Theme {
         Self {
             tension,
             combat,
+            pulse: if g.critical() {
+                1.
+            } else if g.foe.alert || g.foe.hp == 0 {
+                0.
+            } else {
+                g.foe.noise * 0.66
+            },
             rage,
             report: g.scene == Scene::Report,
             lost: g.health <= 0,
@@ -188,6 +196,7 @@ pub(super) struct Score {
     voices: Vec<Key>,
     tension: Filter,
     combat: Filter,
+    pulse: Filter,
     rage: Filter,
     hush: Filter,
     rumble: Osc,
@@ -207,6 +216,7 @@ impl Default for Score {
             voices: Vec::with_capacity(28),
             tension: default(),
             combat: default(),
+            pulse: default(),
             rage: default(),
             hush: default(),
             rumble: default(),
@@ -321,6 +331,7 @@ impl Score {
         });
         let tension = self.tension.follow(t.tension, 0.000058);
         let combat = self.combat.follow(t.combat, 0.00017);
+        let pulse = self.pulse.follow(t.pulse, 0.00015);
         let rage = self.rage.follow(t.rage, 0.000094);
         let dim = self.hush.follow(if t.lost { 0.85 } else { 0. }, 0.00026);
         let sway = self.sway.next(0.216);
@@ -337,7 +348,9 @@ impl Score {
         let beat = (self.sample % (STEP * 2)) as f32 / HZ as f32;
         let throb = envelope(beat, 0.022, 0.32) + 0.63 * envelope(beat - 0.21, 0.026, 0.27);
         v += Vec2::splat(
-            self.heartbeat.next(50. + throb * 19.) * throb * (0.084 * combat + 0.035 * rage),
+            self.heartbeat.next(50. + throb * 19.)
+                * throb
+                * (0.084 * combat + 0.035 * rage + 0.065 * pulse),
         );
         self.sample += 1;
         v * (1. - dim)

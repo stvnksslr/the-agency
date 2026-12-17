@@ -5,12 +5,62 @@ use bevy::prelude::{Vec2, ivec2, vec2};
 use std::collections::VecDeque;
 
 pub const SHOT_TIME: f32 = 0.29;
+pub const MAGAZINE: u8 = 7;
+pub const RELOAD_TIME: f32 = 1.20;
+pub const STRIKE_TIME: f32 = 1.04;
+const CONTACT: f32 = STRIKE_TIME - 0.12;
+const REACH: f32 = 1.45;
 pub const FLASH_TIME: f32 = 0.13;
 pub const FADE_TIME: f32 = 0.84;
 
 pub const SEAL_RADIUS: f32 = 1.64;
 pub const RUSH_RADIUS: f32 = 0.89;
 pub const ASH_TIME: f32 = 1.9;
+
+// Snapshot the boxes with the cartridges. A retry rolls back both sides of
+// a pickup, while leaving a room normally keeps both sides of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ammo {
+    pub loaded: u8,
+    pub reserve: u8,
+    boxes: u8,
+}
+
+impl Default for Ammo {
+    fn default() -> Self {
+        Self {
+            loaded: MAGAZINE,
+            reserve: 2 * MAGAZINE,
+            boxes: 0,
+        }
+    }
+}
+
+impl Ammo {
+    pub fn total(self) -> u8 {
+        self.loaded + self.reserve
+    }
+    pub fn taken(self, cache: Cache) -> bool {
+        self.boxes & (1 << cache as u8) != 0
+    }
+    pub fn boxes_left(self) -> bool {
+        INTERIORS
+            .iter()
+            .flat_map(|scene| scene.spots())
+            .any(|spot| matches!(spot, Spot::Ammo(cache) if !self.taken(*cache)))
+    }
+    pub fn take(&mut self, cache: Cache) {
+        if !self.taken(cache) {
+            self.boxes |= 1 << cache as u8;
+            self.reserve += 5;
+        }
+    }
+    fn fill(&mut self) {
+        let transfer = (MAGAZINE - self.loaded).min(self.reserve);
+        self.loaded += transfer;
+        self.reserve -= transfer;
+    }
+}
 
 pub(crate) fn rush_distance(from: Vec2, to: Vec2, player: Vec2) -> f32 {
     let d = to - from;
@@ -68,13 +118,20 @@ impl Boss {
         self.elapsed = 0.;
         self.duration = duration;
     }
-    pub fn warning(&self, aiming: bool) -> &'static str {
+    pub fn warning(&self, g: &Game) -> &'static str {
+        let aiming = g.aim_active();
         match self.phase {
-            Phase::Reveal if !aiming => "Dodge • watch for the cloak to fold",
+            Phase::Reveal if !aiming || g.ammo.loaded == 0 => "Dodge • watch for the cloak to fold",
             Phase::Reveal => "Dodge • fire when the cloak folds",
             Phase::Mark | Phase::Rush => "Rush • step out of the red path",
             Phase::Scatter => "Mist • wait for him to reform",
             Phase::Seal | Phase::Burst => "Blood seal • leave the circle",
+            Phase::Recover | Phase::Stalk if g.strike > 0. => "Recovering • keep moving",
+            Phase::Recover | Phase::Stalk if g.ammo.total() == 0 => {
+                "Exposed • strike up close with F"
+            }
+            Phase::Recover | Phase::Stalk if g.reload > 0. => "Reloading • keep moving",
+            Phase::Recover | Phase::Stalk if g.ammo.loaded == 0 => "Empty • press R to reload",
             Phase::Recover if !aiming => "Exposed • aim at Vale",
             Phase::Recover => "Exposed • fire now",
             Phase::Stalk if !aiming => "Keep moving • aim at Vale",
@@ -87,8 +144,11 @@ impl Game {
     pub fn cleared(&self) -> usize {
         self.undead_hp.iter().filter(|hp| **hp == 0).count()
     }
+    pub fn vale_health(&self) -> i32 {
+        20 - self.cleared() as i32 * 2
+    }
     pub fn begin_boss(&mut self) {
-        let maximum = 20 - self.cleared() as i32 * 2;
+        let maximum = self.vale_health();
         self.boss = Some(Boss {
             maximum,
             elapsed: 0.,
@@ -109,7 +169,7 @@ impl Game {
         };
         self.message_left = 0.;
         self.panel = Panel::None;
-        self.tonic_checkpoint = self.bag.has(crate::bag::Item::Tonic);
+        self.checkpoint();
         self.sound.push(Cue::Reveal);
     }
     pub fn phased(&self) -> bool {
@@ -143,6 +203,9 @@ impl Game {
 
     pub fn threat(&self) -> bool {
         self.field() && self.foe.hp > 0 && self.foe.alert
+    }
+    pub fn critical(&self) -> bool {
+        self.health == 1 && self.field() && !self.won()
     }
 
     pub fn foe_position(&self) -> Vec2 {
@@ -207,7 +270,77 @@ impl Game {
             && self.line_of_sight(self.foe_position())
     }
 
+    pub fn in_reach(&self) -> bool {
+        let delta = self.foe.pos - self.player;
+        self.foe.hp > 0
+            && delta.length() < REACH
+            && (!self.aiming || self.facing.dot(delta.normalize_or_zero()) > 0.3)
+            && self.clear_path(self.player, self.foe.pos)
+    }
+
+    // Keep the camera and feet live throughout both actions. The magazine
+    // changes only at the latch, and the blow lands on contact, not key-down.
+    fn weapon(&mut self, i: &Input, dt: f32) -> bool {
+        if self.reload > 0. {
+            self.reload = (self.reload - dt).max(0.);
+            if self.reload == 0. {
+                self.ammo.fill();
+                self.ammo_hint = 1.8;
+            }
+        }
+        if self.strike > 0. {
+            let before = self.strike;
+            self.strike = (self.strike - dt).max(0.);
+            if before > CONTACT && self.strike <= CONTACT && self.in_reach() {
+                if self.boss.is_none_or(|b| b.exposed()) {
+                    self.hit_foe();
+                } else if !self.phased() {
+                    self.sound.push(Cue::Deflect);
+                }
+            }
+        }
+        if !self.armed() || self.reload > 0. || self.strike > 0. {
+            return false;
+        }
+        let trigger = self.aim_active() && (i.click || i.space);
+        if i.reload || (trigger && self.ammo.loaded == 0) {
+            self.ammo_hint = 1.8;
+            if self.ammo.loaded == MAGAZINE {
+                self.note("Magazine full.");
+            } else if self.ammo.reserve > 0 {
+                self.reload = RELOAD_TIME;
+                self.sound.push(Cue::Reload);
+            } else if self.ammo.loaded > 0 {
+                self.note("No spare rounds.");
+            } else {
+                self.sound.push(Cue::Dry);
+                self.note(if self.boss.is_some() {
+                    "Out of ammo. Strike up close with F when the cloak folds."
+                } else if self.foe.hp > 0 {
+                    "Out of ammo. Get close and press F to strike."
+                } else if self.ammo.boxes_left() {
+                    "Out of ammo. Search for boxes marked with cartridges."
+                } else {
+                    "No ammo left. Press F to strike in close combat."
+                });
+            }
+        } else if self.cooldown == 0. {
+            if i.strike && self.foe.hp > 0 {
+                if !self.aiming {
+                    self.facing = (self.foe.pos - self.player).normalize_or(self.facing);
+                }
+                self.strike = STRIKE_TIME;
+                self.sound.push(Cue::Strike);
+            } else if trigger {
+                self.shoot();
+                return true;
+            }
+        }
+        false
+    }
+
     fn shoot(&mut self) {
+        self.ammo.loaded -= 1;
         self.shots += 1;
         if self.boss.is_none() {
             self.message_left = 0.;
@@ -238,6 +371,10 @@ impl Game {
             }
             return;
         }
+        self.hit_foe();
+    }
+
+    fn hit_foe(&mut self) {
         self.foe.hp -= 1;
         self.foe.hit = 0.24;
         if self.boss.is_none() {
@@ -273,10 +410,25 @@ impl Game {
         let delta = self.player - self.foe.pos;
         let distance = delta.length();
         if !self.foe.alert {
-            if fired || self.age >= 0.87 {
+            // Stillness and soft steps let the room settle. Metal, running
+            // and getting within arm's reach wake the dead immediately.
+            let previous = self.foe.noise;
+            self.foe.noise =
+                if fired || self.running || self.reload > 0. || self.strike > 0. || distance < 1.56
+                {
+                    1.
+                } else if self.walking && !self.creeping {
+                    (previous + dt).min(1.)
+                } else {
+                    (previous - 0.65 * dt).max(0.)
+                };
+            if self.foe.noise >= 1. {
                 self.foe.alert = true;
                 self.sound.push(Cue::Growl);
             } else {
+                if previous < 0.4 && self.foe.noise >= 0.4 {
+                    self.sound.push(Cue::Stir);
+                }
                 return;
             }
         }
@@ -431,10 +583,7 @@ impl Game {
             let at = shot::rig(self).project(shot::point(p, 1.17, self.scene));
             self.reticle = (at + Vec2::Y * self.aim_height).clamp(vec2(2., 2.), vec2(477., 267.));
         }
-        let fired = aiming && (i.click || i.space) && self.cooldown == 0.;
-        if fired {
-            self.shoot();
-        }
+        let fired = self.weapon(i, dt);
         if self.foe.hp > 0 {
             if self.boss.is_some() {
                 self.vampire(dt);
@@ -477,6 +626,170 @@ mod tests {
     }
 
     #[test]
+    fn a_partial_magazine_keeps_its_rounds_and_only_the_last_click_is_dry() {
+        for fps in [20, 30, 60, 120] {
+            let dt = 1. / fps as f32;
+            let mut g = Game::default();
+            g.scene = Scene::Lobby;
+            g.player = ENTRY;
+            let fire = Input {
+                aim: true,
+                space: true,
+                ..Default::default()
+            };
+            let reload = Input {
+                reload: true,
+                ..Default::default()
+            };
+            g.tick(&reload, dt);
+            assert_eq!(g.reload, 0.);
+            for _ in 0..3 {
+                g.tick(&fire, dt);
+                assert!(g.sound.contains(&Cue::Fire) && !g.last_hit);
+                g.tick(&fire, dt);
+                assert!(!g.sound.contains(&Cue::Fire));
+                for _ in 0..fps / 3 {
+                    g.tick(&Input::default(), dt);
+                }
+            }
+            assert_eq!((g.ammo.loaded, g.ammo.reserve), (4, 14));
+            g.tick(&reload, dt);
+            assert!(g.sound.contains(&Cue::Reload));
+            let mut ticks = 0;
+            while g.reload > 0. {
+                assert_eq!((g.ammo.loaded, g.ammo.reserve), (4, 14));
+                let finishing = g.reload <= dt + 1e-5;
+                g.tick(if finishing { &reload } else { &fire }, dt);
+                assert_eq!(g.shots, 3);
+                ticks += 1;
+                assert!(ticks < fps * 2);
+            }
+            assert!((ticks as f32 * dt - RELOAD_TIME).abs() <= dt + 1e-5);
+            assert_eq!((g.ammo.loaded, g.ammo.reserve), (7, 11));
+            // Empty trigger starts a reload. A short final load must never
+            // conjure a full magazine or fire a queued shot.
+            for n in 0..18 {
+                if g.ammo.loaded == 0 {
+                    g.tick(&fire, dt);
+                    assert!(g.sound.contains(&Cue::Reload));
+                    assert!(!g.sound.contains(&Cue::Fire));
+                    for _ in 0..fps * 2 {
+                        g.tick(&Input::default(), dt);
+                    }
+                    assert_eq!(g.ammo.loaded, if n == 7 { 7 } else { 4 });
+                }
+                g.tick(&fire, dt);
+                assert_eq!(g.ammo.total(), 17 - n);
+                for _ in 0..fps / 3 {
+                    g.tick(&Input::default(), dt);
+                }
+            }
+            for i in [fire, reload] {
+                g.tick(&i, dt);
+                assert!(g.sound.contains(&Cue::Dry));
+                assert!(!g.sound.contains(&Cue::Fire));
+                assert_eq!((g.ammo.total(), g.shots), (0, 21));
+                assert_eq!((g.reload, g.flash, g.cooldown), (0., 0., 0.));
+            }
+        }
+    }
+
+    #[test]
+    fn a_strike_checks_range_furniture_and_the_cloak_at_contact() {
+        let mut g = encounter(false);
+        g.foe.pos = vec2(0.88, LAMP.y);
+        g.player = vec2(2.2, LAMP.y);
+        let swing = |g: &mut Game| {
+            g.tick(
+                &Input {
+                    strike: true,
+                    ..Default::default()
+                },
+                0.05,
+            );
+            for _ in 0..22 {
+                g.tick(&Input::default(), 0.05);
+            }
+            assert_eq!(g.shots, 0);
+        };
+        g.boss.as_mut().unwrap().switch(Phase::Recover, 5.);
+        swing(&mut g);
+        assert_eq!(g.foe.hp, 20);
+        g.player = g.foe.pos + Vec2::Y * 1.6;
+        swing(&mut g);
+        assert_eq!(g.foe.hp, 20);
+        g.player = g.foe.pos + Vec2::Y;
+        g.boss.as_mut().unwrap().switch(Phase::Mark, 2.);
+        swing(&mut g);
+        assert_eq!(g.foe.hp, 20);
+        g.boss.as_mut().unwrap().switch(Phase::Recover, 2.);
+        swing(&mut g);
+        assert_eq!(g.foe.hp, 19);
+    }
+
+    #[test]
+    fn even_an_empty_sidearm_can_finish_the_unweakened_finale() {
+        // No ammo, pickups, ward or tonic. Step across each rush, get clear
+        // of the seal, then close the gap during recovery. Use field inputs
+        // throughout, including the walk back to Vale after he scatters.
+        for fps in [20, 30, 60, 120] {
+            let mut g = encounter(false);
+            g.ammo.loaded = 0;
+            g.ammo.reserve = 0;
+            let mut dodge = Vec2::ZERO;
+            for _ in 0..fps * 120 {
+                if g.panel == Panel::Down || g.scene == Scene::Report {
+                    break;
+                }
+                let b = g.boss.unwrap();
+                let center = vec2(-1., 4.) - g.player;
+                let toward = g.foe.pos - g.player;
+                let mut i = Input::default();
+                let walk = match b.phase {
+                    Phase::Mark | Phase::Seal => {
+                        if b.elapsed == 0. {
+                            dodge = if b.phase == Phase::Seal {
+                                center.normalize_or(Vec2::Y)
+                            } else {
+                                let across = (b.target - b.start).perp().normalize_or(Vec2::X);
+                                if across.dot(center) >= 0. {
+                                    across
+                                } else {
+                                    -across
+                                }
+                            };
+                        }
+                        if b.elapsed >= 0.2 && b.danger_at(g.player) == Some(true) {
+                            dodge
+                        } else {
+                            Vec2::ZERO
+                        }
+                    }
+                    Phase::Recover | Phase::Stalk if g.in_reach() => {
+                        i.strike = g.strike == 0.;
+                        Vec2::ZERO
+                    }
+                    Phase::Recover | Phase::Stalk => toward,
+                    _ => Vec2::ZERO,
+                };
+                if walk != Vec2::ZERO {
+                    i.axis = crate::playthrough::direction(&g, walk);
+                }
+                g.tick(&i, 1. / fps as f32);
+            }
+            assert_eq!(
+                g.scene,
+                Scene::Report,
+                "{fps} fps, {:?}, {:?}, {:?}",
+                g.panel,
+                g.player,
+                g.foe
+            );
+            assert_eq!((g.shots, g.ammo.total()), (0, 0));
+        }
+    }
+
+    #[test]
     fn only_openings_allow_damage_including_close_view_and_partial_lens_travel() {
         use Phase::*;
         for phase in [Reveal, Stalk, Mark, Rush, Recover, Scatter, Seal, Burst] {
@@ -497,6 +810,7 @@ mod tests {
             let hit = matches!(phase, Stalk | Recover);
             assert_eq!(g.foe.hp, original - i32::from(hit), "{phase:?}");
             assert_eq!(g.shots, 1);
+            assert_eq!(g.ammo.loaded, MAGAZINE - 1);
         }
     }
 

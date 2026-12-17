@@ -11,12 +11,11 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from package import DIST, ROOT, collect_notices, read_cargo_metadata
+from package import DIST, REPO, ROOT, collect_notices, read_cargo_metadata
 
 TARGET = "wasm32-unknown-unknown"
 PROFILE = "wasm-release"
 SITE = DIST / "web"
-REPO = "stvnksslr/the-agency"
 BRANCH = "gh-pages"
 FILES = (".nojekyll", "index.html", "arrival.png", "IBMPlexMono-Regular.ttf",
          "game.js", "game_bg.wasm", "licenses.txt")

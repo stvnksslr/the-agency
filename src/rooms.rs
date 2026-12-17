@@ -18,6 +18,77 @@ use bevy::prelude::*;
 use std::f32::consts::{FRAC_PI_2, PI};
 
 const FRONT: Quat = Quat::IDENTITY;
+
+#[derive(Component)]
+pub struct AmmoBox(Cache);
+
+pub fn supplies(g: Res<crate::Game>, mut boxes: Query<(&AmmoBox, &mut Visibility)>) {
+    for (ammo, mut visibility) in &mut boxes {
+        visibility.set_if_neq(if g.ammo.taken(ammo.0) {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        });
+    }
+}
+
+// Open teal carton with a cream band and brass cartridges. Turn the opening
+// toward the aisle so it is readable from either camera.
+fn ammo_box(s: &mut Set, cache: Cache) {
+    let room = s.group.unwrap();
+    let at = cache.position();
+    let angle = match cache {
+        Cache::Porter => 0.16,
+        Cache::Kells => FRAC_PI_2,
+        _ => -FRAC_PI_2,
+    };
+    let carton = s
+        .commands
+        .spawn((
+            AmmoBox(cache),
+            ChildOf(room),
+            Visibility::Inherited,
+            Transform::from_translation(at).with_rotation(Quat::from_rotation_y(angle)),
+        ))
+        .id();
+    s.group = Some(carton);
+    s.trim([0., 0.082, 0.], [0.43, 0.16, 0.235], 0x164449, 0x091720);
+    // Inset the folded tab so its sides never share a face with the carton.
+    s.trim(
+        [0., 0.220, -0.101],
+        [0.414, 0.136, 0.024],
+        0x44968b,
+        0x99e4c1,
+    );
+    s.block([0., 0.087, 0.], [0.432, 0.083, 0.237], 0xffdc97);
+    let mut label = Plate::new(55, 17, 0x164449);
+    label.rect(0, 0, 55, 1, 0x76c1a4);
+    label.rect(0, 3, 55, 11, 0xffdc97);
+    for x in [2, 6, 41, 45] {
+        label.poly(0x972628, &[(x, 12), (x + 5, 4), (x + 7, 4), (x + 2, 12)]);
+    }
+    letters(&mut label, "AMMO", 16, 5, 1, 0x39202a);
+    s.panel(label, [0., 0.084, 0.121], [0.43, 0.152], FRONT);
+    for j in -2..=2 {
+        crate::craft::mounted(
+            s,
+            vec3(j as f32 * 0.078, 0., 0.024),
+            Vec3::Y,
+            &[
+                (0.163, 0.031, 0x643929),
+                (0.212, 0.031, 0xf7b948),
+                (0.216, 0.032, 0xffedaa),
+                (0.218, 0.027, 0x6d3524),
+                (0.238, 0.026, 0xc46933),
+                (0.252, 0.020, 0xfb9651),
+                (0.263, 0.010, 0xffcf72),
+                (0.265, 0., 0xffedaa),
+            ],
+        );
+    }
+    s.group = Some(room);
+}
+
 fn flat() -> Quat {
     Quat::from_rotation_x(-FRAC_PI_2)
 }
@@ -1222,6 +1293,11 @@ pub fn build(s: &mut Set) {
         s.group = Some(root);
         shell(s, scene, root);
         room(s, scene);
+        for &spot in scene.spots() {
+            if let Spot::Ammo(cache) = spot {
+                ammo_box(s, cache);
+            }
+        }
     }
     s.group = None;
 }

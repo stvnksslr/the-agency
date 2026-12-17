@@ -22,11 +22,13 @@ Walk around the [parked sedan](screenshots/rain.png) with **WASD**, follow the g
 
 | Explore in Survey | Aim in Witness |
 | --- | --- |
-| ![Looking down into apartment 2B.](screenshots/survey.png) | ![The same apartment from behind the investigator's shoulder.](screenshots/witness.png) |
+| ![The investigator creeps up to a box of ammunition in 2B.](screenshots/survey.png) | ![Taking aim after collecting five rounds.](screenshots/witness.png) |
 
 [Watch the 14-second shoulder view](dist/Witness.mp4). The camera follows the investigator as she [looks up in the rain](screenshots/shoulder.png) outside Bracken House. Inside 2A, she turns from the window to the tripod.
 
 **Hold right mouse** or toggle **Q** to aim. **Left click** or tap **Space** to fire only while aiming. You can fire as the camera moves in. Releasing aim immediately stops firing and returns you to Survey. Turn with the mouse or arrow keys while walking in Witness. **T** switches between the smooth move and instant cuts. Instant mode also skips the arrival and disables lightning.
+
+You start with **seven rounds loaded and fourteen spare**. Press **R** to [reload on the move](screenshots/reload.png). Three brass cartridges mark a supply box in Survey. Press **E** to take five rounds. A miss or a shot stopped by the cloak still costs a round. Press **F** for a close strike when an enemy is exposed.
 
 **Esc** opens the [pause menu](screenshots/settings.png). Adjust music and effects separately with the arrows or by clicking the bars. Both start at 80%. **M** mutes the game and **V** toggles [sound captions](screenshots/captions.png). These settings carry over when you restart the case in the same session.
 
@@ -37,14 +39,14 @@ Walk around the [parked sedan](screenshots/rain.png) with **WASD**, follow the g
 
 Press **J** to [track a lead](screenshots/file.png) or review an exhibit. Interview [witnesses](screenshots/luz.png), inspect the scene, develop film in the **Tab** bag and compare visitors on the [darkroom](screenshots/darkroom.png) lightbox. Six findings let you name a suspect and file your theory. Four more let you check the alibi, test the mirror and investigate the missing residents.
 
-The encounters in 2B and the [basement](screenshots/laundry.png) are optional. You can retreat and return later. Choosing **Confront** ends the search and starts a two-phase fight on the [fourth floor](screenshots/fourth.png). A defeat lets you retry with your evidence intact. The report reflects your theory and what you found. Progress lasts for the current session.
+The encounters in 2B and the [basement](screenshots/laundry.png) are optional. Hold **C** to creep past the dead, keep your distance and watch the noise bar. A sprint or the click of a magazine can wake them. If you retreat, enemy damage and ammo use carry over. Choosing **Confront** ends the search and starts a two-phase fight on the [fourth floor](screenshots/fourth.png). A retry restores your supplies and keeps your evidence. The report reflects your theory and what you found. Progress lasts for the current session.
 
 The preview visits all four stories and the basement. At 0:23 the camera drops into 2A, pans from [Mara’s window](screenshots/inspection.png) across the glass to the tripod, then pulls back. The investigator stays in place throughout the move.
 
 <details>
 <summary>Full playthrough and evidence gallery · spoilers</summary>
 
-[Watch the complete case with sound](dist/Negative-Space.mp4) · 3 min 35 s, including both optional encounters and the final report.
+[Watch the complete case with sound](dist/Negative-Space.mp4) · 3 min 38 s, including both optional encounters and the final report.
 
 [The two visitors](screenshots/photos.png) · [The mirror test](screenshots/mirror.png) · [The transformation](screenshots/vampire.png) · [The blood seal](screenshots/boss.png) · [The silver moth](screenshots/moth.png) · [Closing report](screenshots/report.png)
 
@@ -91,17 +93,17 @@ cargo check --locked --target wasm32-unknown-unknown
 python -m unittest discover -s tools -p test_web.py
 ```
 
-The [native input tests](src/tests.rs) exercise scaled and letterboxed windows, camera reversals, doors, aiming on the move, case leads, an alternate accusation, retreats and retries. The [playthrough controller](src/playthrough.rs) sends movement, key and pointer inputs at 30, 60 and 120 simulated updates per second. The capture modes reuse this route at 30 fps. Use a fresh directory for each film take.
+The [native input tests](src/tests.rs) cover scaled windows, camera reversals, moving and aiming, quiet routes, ammo pickups, reloading, strikes, case leads, an alternate accusation, retreats and retries. The [combat tests](src/combat.rs) include a win against the strongest opponent with no ammunition. The [playthrough controller](src/playthrough.rs) sends movement, key and pointer inputs at 30, 60 and 120 simulated updates per second. The capture modes reuse this route at 30 fps. Use a fresh directory for each film take.
 
 | Command from the project root | Result |
 | --- | --- |
-| `cargo test --locked -- --include-ignored` | Run all checks, export the stereo mix and draw the poses in `captures/angles` and 744 [camera review frames](src/visual_tests.rs) in `captures/house-angles`. The camera test needs a graphics adapter. |
+| `cargo test --locked -- --include-ignored` | Run all checks, export the stereo mix and draw the poses in `captures/angles` and 780 [camera review frames](src/visual_tests.rs) in `captures/house-angles`. The camera test needs a graphics adapter. |
 | `cargo test --locked soundtrack -- --ignored` | Export just the complete mix and cue list to `captures/sound-stage/mix.wav` and `events.txt`. |
 | `cargo test --locked camera_contact_sheets -- --ignored` | Capture the eight-second walk in the rain and six-second 2A pan with sound, plus room rotations, close poses, menus and encounter effects. |
 | `python tools/movie.py --witness` | Encode both camera moves from the previous test as `dist/Witness.mp4`. |
 | `cargo run --locked --release -- --arrival captures/arrival` | Capture just the opening eight seconds at 30 fps with stereo sound. |
 | `python tools/movie.py captures/arrival --arrival` | Encode `dist/Arrival.mp4` from the opening capture or the first eight seconds of a full film. |
-| `cargo run --locked --release -- --review captures/review` | Capture 46 milestones offscreen. |
+| `cargo run --locked --release -- --review captures/review` | Capture 48 milestones offscreen, including the ammo pickup and reload. |
 | `cargo run --locked --release -- --window-check captures/window` | Run the same route through a hidden, muted native window. |
 | `cargo run --locked --release -- --film captures/film` | Capture all frames and the game sound mix. |
 | `python tools/movie.py captures/film` | Encode `dist/Negative-Space.mp4` with FFmpeg. |

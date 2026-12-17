@@ -7,7 +7,7 @@ use crate::arrival::HANDOFF;
 pub use crate::building::{Scene, *};
 use crate::{
     case::{FINDINGS, Fact, File, Talk, Theory},
-    combat::Boss,
+    combat::{Ammo, Boss},
 };
 
 pub const MAX_HP: i32 = 3;
@@ -76,6 +76,7 @@ pub enum Cue {
     Record,
     Drop,
     Door,
+    Knock,
     Step,
     Splash,
     Paper,
@@ -84,6 +85,11 @@ pub enum Cue {
     Open,
     Glass,
     Growl,
+    Stir,
+    Ammo,
+    Reload,
+    Dry,
+    Strike,
     Fire,
     Hit,
     Hurt,
@@ -104,6 +110,7 @@ pub struct Input {
     pub axis: Vec2,
     pub step: IVec2,
     pub run: bool,
+    pub creep: bool,
     pub accept: bool,
     pub back: bool,
     pub bag: bool,
@@ -112,6 +119,8 @@ pub struct Input {
     pub use_item: bool,
     pub combine: bool,
     pub turn: bool,
+    pub reload: bool,
+    pub strike: bool,
     pub toggle_view: bool,
     pub aim: bool,
     pub look: Vec2,
@@ -210,6 +219,7 @@ pub struct Foe {
     pub pos: Vec2,
     pub hp: i32,
     pub alert: bool,
+    pub noise: f32,
     pub dissolve: f32,
     pub hit: f32,
     pub windup: f32,
@@ -222,6 +232,7 @@ impl Default for Foe {
             pos: Vec2::ZERO,
             hp: 0,
             alert: false,
+            noise: 0.,
             dissolve: 0.,
             hit: 0.,
             windup: 0.,
@@ -250,6 +261,7 @@ pub struct Game {
     pub motion: Vec2,
     pub walking: bool,
     pub running: bool,
+    pub creeping: bool,
     pub stride: f32,
     pub trail: [Option<Footfall>; TRAIL_LEN],
     damp_steps: u8,
@@ -258,11 +270,17 @@ pub struct Game {
     pub(crate) reading_file: bool,
     pub pinned: Option<usize>,
     pub undead_hp: [i32; 2],
+    knocked: bool,
     pub boss: Option<Boss>,
-    pub tonic_checkpoint: bool,
+    tonic_checkpoint: bool,
+    ammo_checkpoint: Ammo,
     pub option: usize,
     pub bag: Bag,
     pub foe: Foe,
+    pub ammo: Ammo,
+    pub ammo_hint: f32,
+    pub reload: f32,
+    pub strike: f32,
     pub shots: usize,
     pub retries: usize,
     pub shock: f32,
@@ -309,6 +327,7 @@ impl Default for Game {
             motion: Vec2::ZERO,
             walking: false,
             running: false,
+            creeping: false,
             stride: 0.,
             trail: [None; TRAIL_LEN],
             damp_steps: WET_STEPS,
@@ -317,11 +336,17 @@ impl Default for Game {
             reading_file: false,
             pinned: None,
             undead_hp: [FOE_HP; 2],
+            knocked: false,
             boss: None,
             tonic_checkpoint: true,
+            ammo_checkpoint: Ammo::default(),
             option: 0,
             bag: Bag::default(),
             foe: Foe::default(),
+            ammo: Ammo::default(),
+            ammo_hint: 0.,
+            reload: 0.,
+            strike: 0.,
             shots: 0,
             retries: 0,
             shock: 0.,
@@ -379,14 +404,18 @@ impl Game {
     pub fn won(&self) -> bool {
         self.boss.is_some() && self.foe.hp == 0
     }
-    pub fn nearby(&self) -> Option<Spot> {
-        if self.boss.is_some() {
-            return None;
-        }
+    pub fn spots(&self) -> impl Iterator<Item = Spot> + '_ {
         self.scene
             .spots()
             .iter()
             .copied()
+            .filter(|spot| match spot {
+                Spot::Ammo(cache) => !self.ammo.taken(*cache),
+                _ => self.boss.is_none(),
+            })
+    }
+    pub fn nearby(&self) -> Option<Spot> {
+        self.spots()
             .filter(|spot| spot.at().distance(self.player) < spot.reach())
             .min_by(|a, b| {
                 a.at()
@@ -435,6 +464,7 @@ impl Game {
         self.turn_lean = 0.;
         self.walking = false;
         self.running = false;
+        self.creeping = false;
         self.stride = 0.;
         self.trail.fill(None);
         if self.outdoor() {
@@ -443,10 +473,15 @@ impl Game {
         self.motion = Vec2::ZERO;
         self.shock = 0.;
         self.cooldown = 0.;
+        self.strike = 0.;
         self.flash = 0.;
         self.last_hit = false;
         self.message_left = 0.;
+        self.checkpoint();
+    }
+    pub(crate) fn checkpoint(&mut self) {
         self.tonic_checkpoint = self.bag.has(Item::Tonic);
+        self.ammo_checkpoint = self.ammo;
     }
     fn enter(&mut self, scene: Scene) {
         use crate::building::Scene::*;
@@ -480,6 +515,8 @@ impl Game {
         self.retries += 1;
         self.panel = Panel::None;
         self.health = MAX_HP;
+        self.ammo = self.ammo_checkpoint;
+        self.reload = 0.;
         self.aiming = false;
         self.age = 0.;
         if self.tonic_checkpoint {
@@ -542,15 +579,15 @@ impl Game {
     }
     fn interact(&mut self) {
         use Spot::*;
-        if self.boss.is_some() {
-            return;
-        }
         if self.can_test_glass() && !self.file.has(Fact::Mirror) {
             self.sound.push(Cue::Glass);
             self.finding(Fact::Mirror);
             return;
         }
         let Some(spot) = self.visible_spot() else {
+            if self.boss.is_some() {
+                return;
+            }
             if self.scene == Scene::Suite && self.aiming && !self.file.has(Fact::Mirror) {
                 self.note("Face the glass from the rug. Frame Vale and the lamp.");
             } else if self.nearby().is_some() {
@@ -617,6 +654,12 @@ impl Game {
                 Talk::Vale
             }),
             Ledger => self.finding(Fact::Ledger),
+            Ammo(cache) => {
+                self.ammo.take(cache);
+                self.ammo_hint = 3.;
+                self.sound.push(Cue::Ammo);
+                self.note("Found 5 rounds for the sidearm.");
+            }
             Door | RoomA | RoomB | Exit => unreachable!("A door must have a destination"),
         }
     }
@@ -906,7 +949,7 @@ impl Game {
                 self.note("Health restored.");
             }
             Some(Item::Tonic) => self.note("You’re already at full health."),
-            Some(Item::Sidearm) => self.note("Equipped. Hold right mouse or press Q to aim."),
+            Some(Item::Sidearm) => self.note("Equipped. Close the bag and press R to reload."),
             Some(Item::Strip) if self.nearby() == Some(Spot::Lightbox) => {
                 self.bag.cancel();
                 self.panel = Panel::None;
@@ -1053,7 +1096,10 @@ impl Game {
     fn walk(&mut self, i: &Input, dt: f32) {
         let view = crate::shot::rig(self);
         let dir = Vec2::from_angle(-view.yaw).rotate(i.axis.normalize_or_zero());
-        let speed = if self.aiming {
+        self.creeping = i.creep;
+        let speed = if self.creeping {
+            1.52
+        } else if self.aiming {
             2.32
         } else if i.run {
             4.85
@@ -1076,10 +1122,19 @@ impl Game {
         }
         let travel = self.player.distance(previous);
         self.walking = travel > 0.00001;
-        self.running = self.walking && i.run && !self.aiming;
+        self.running = self.walking && i.run && !self.aiming && !self.creeping;
         self.motion = (self.player - previous).normalize_or_zero();
         if self.walking {
-            if !self.aiming && self.flash == 0. {
+            // A single warning from the boarded flat, before the door prompt.
+            if self.scene == Scene::Second
+                && !self.knocked
+                && self.undead_hp[0] > 0
+                && self.player.distance(B) < 3.25
+            {
+                self.knocked = true;
+                self.sound.push(Cue::Knock);
+            }
+            if !self.aiming && self.flash == 0. && self.strike == 0. {
                 self.facing = self.motion;
             }
             let old = self.stride;
@@ -1088,7 +1143,7 @@ impl Game {
             self.stride += travel
                 * if self.running {
                     0.97
-                } else if self.aiming {
+                } else if self.aiming || self.creeping {
                     1.38
                 } else {
                     1.16
@@ -1197,7 +1252,8 @@ impl Game {
         if self.panel == Panel::None || self.panel == old.0 && self.panel != Panel::Pause {
             self.caption_time = (self.caption_time - dt).max(0.);
         }
-        if old.3 != self.scene || self.health <= 0 {
+        let interrupted = self.boss.is_none() && self.sound.contains(&Cue::Hit);
+        if old.3 != self.scene || self.health <= 0 || interrupted {
             self.animation_caption = None;
         }
         if old.3 != self.scene || self.captions != caption_change {
@@ -1215,12 +1271,20 @@ impl Game {
         for cue in &self.sound {
             if let Some((words, time)) = cue.caption() {
                 if cue.follows_animation() {
+                    if *cue == Cue::Reload
+                        && self
+                            .animation_caption
+                            .is_some_and(|(_, end)| self.clock < end)
+                    {
+                        // The reload has its own meter. Keep a dodge warning visible.
+                        continue;
+                    }
                     self.animation_caption = Some((words, self.clock + time));
                     // Don't let an older room description reappear after a
                     // warning, or overwrite a cue from the inventory.
                     self.caption_time = 0.;
                 } else {
-                    if matches!(cue, Cue::Claw | Cue::Ward | Cue::Lost) {
+                    if matches!(cue, Cue::Growl | Cue::Claw | Cue::Ward | Cue::Lost) {
                         self.animation_caption = None;
                     }
                     self.caption = words;
@@ -1369,6 +1433,7 @@ impl Game {
         self.cooldown = (self.cooldown - dt).max(0.);
         self.fade = (self.fade - dt).max(0.);
         self.hint_timer = (self.hint_timer - dt).max(0.);
+        self.ammo_hint = (self.ammo_hint - dt).max(0.);
         match self.scene {
             Scene::Arrival => {
                 if self.age >= HANDOFF || i.confirm() || i.aim || i.toggle_view || self.instant {

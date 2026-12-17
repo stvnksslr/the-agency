@@ -3,8 +3,9 @@ use crate::{
     art,
     bag::{COLS, Item, ROWS, Slot},
     case::{Fact, Speaker, Talk},
+    combat::{MAGAZINE, RELOAD_TIME, SHOT_TIME, STRIKE_TIME},
     evidence, forms,
-    game::{self, CELL, GRID, Game, Panel, Scene},
+    game::{self, CELL, GRID, Game, Panel, Scene, Spot},
     print::*,
     shot,
 };
@@ -60,6 +61,29 @@ fn render(
         fonts: &mut fonts,
         bytes: buf,
     };
+    if g.critical() && g.panel == Panel::None {
+        let pulse = if g.instant {
+            0.
+        } else {
+            (g.clock * 7.48).sin()
+        };
+        for i in 0..26 {
+            let strength = (1. - i as f32 / 26.).powi(2);
+            let a = ((108. + 20. * pulse) * strength) as u8;
+            for x in [i * 6, W - (i + 1) * 6] {
+                s.dim(x, 78, 6, H - 156, 0x610e23, a);
+                for j in 0..26 {
+                    let corner = strength + (1. - strength) * (1. - j as f32 / 26.).powi(2);
+                    for y in [j * 3, H - (j + 1) * 3] {
+                        s.dim(x, y, 6, 3, 0x610e23, ((108. + 20. * pulse) * corner) as u8);
+                    }
+                }
+            }
+            for y in [i * 3, H - (i + 1) * 3] {
+                s.dim(156, y, W - 312, 3, 0x610e23, a);
+            }
+        }
+    }
     if g.aim_active() || (g.flash > 0. && g.field() && !g.map_open()) {
         combat(&mut s, &g);
     }
@@ -182,7 +206,13 @@ fn caption(s: &mut Sheet, g: &Game) {
 fn health(s: &mut Sheet, g: &Game, x: i32, y: i32) {
     for n in 0..game::MAX_HP {
         let px = x + n * 33;
-        let c = if n < g.health { PEACH } else { LINE };
+        let c = if n >= g.health {
+            LINE
+        } else if g.critical() {
+            ROSE
+        } else {
+            PEACH
+        };
         s.diamond(px, y, 13, c);
         s.diamond(px, y, 9, NIGHT);
         if n < g.health {
@@ -224,7 +254,7 @@ fn field(s: &mut Sheet, g: &Game) {
             if b.phase == crate::combat::Phase::Reveal && g.player.distance(g.foe.pos) < 2.7 {
                 "Step back • give yourself room"
             } else {
-                b.warning(aiming)
+                b.warning(g)
             };
         let ww = s.fonts.width(BOLD, 21, caption) + 44;
         let bg = if matches!(
@@ -297,6 +327,33 @@ fn field(s: &mut Sheet, g: &Game) {
     if g.won() {
         return;
     }
+    if g.foe.hp > 0 && !g.foe.alert {
+        let color = if g.foe.noise >= 0.8 {
+            ROSE
+        } else if g.foe.noise >= 0.4 {
+            PEACH
+        } else {
+            CYAN
+        };
+        s.dim(520, 34, 400, 70, DEEP, 236);
+        s.text(BOLD, 20, 541, 46, color, "NOISE");
+        s.right(
+            MONO,
+            20,
+            899,
+            46,
+            WHITE,
+            if g.creeping {
+                "Creeping • keep clear"
+            } else if g.foe.noise >= 0.4 {
+                "Stop or hold C"
+            } else {
+                "Hold C to creep"
+            },
+        );
+        s.rect(542, 81, 356, 6, LINE);
+        s.rect(542, 81, (g.foe.noise * 356.) as i32, 6, color);
+    }
     s.dim(1000, 29, 405, 63, DEEP, 232);
     health(s, g, 1026, 61);
     for x in [1119, 1277] {
@@ -321,9 +378,9 @@ fn field(s: &mut Sheet, g: &Game) {
         };
         s.right(BOLD, 18, 1394, 101, WHITE, l);
     }
-    if g.lens < 0.10 && !g.aiming && g.boss.is_none() {
+    if g.lens < 0.10 && !g.aiming {
         let view = shot::rig(g);
-        for &spot in g.scene.spots() {
+        for spot in g.spots() {
             let v = view.project(shot::point(spot.at(), spot.height(), g.scene)) * 3.;
             let is_goal = g.goal() == Some(spot);
             let x = (v.x.round() as i32).clamp(39, W - 39);
@@ -334,7 +391,13 @@ fn field(s: &mut Sheet, g: &Game) {
             if x > 960 && y < 117 {
                 y = 117;
             }
-            if is_goal {
+            if matches!(spot, Spot::Ammo(_)) {
+                s.dim(x - 21, y - 18, 42, 36, DEEP, 234);
+                s.corners(x - 21, y - 18, 42, 36, CYAN);
+                for i in -1..=1 {
+                    cartridge(s, x + i * 9, y, PEACH);
+                }
+            } else if is_goal {
                 if !g.instant {
                     y += (g.clock * 3.).sin().mul_add(3., 0.) as i32;
                 }
@@ -392,21 +455,35 @@ fn field(s: &mut Sheet, g: &Game) {
             632,
         );
     }
+    if aiming || g.foe.hp > 0 || g.reload > 0. || g.ammo.loaded < MAGAZINE || g.ammo_hint > 0. {
+        ammunition(s, g);
+    } else if g.hint_timer > 0. || g.outdoor() {
+        s.dim(35, 718, 345, 57, DEEP, 225);
+        s.text(BOLD, 22, 53, 735, WHITE, "WASD   Walk     SHIFT   Run");
+    }
+    let opening = g.foe.hp > 0 && g.boss.is_none_or(|b| b.exposed());
+    let strike = opening && g.reload == 0. && g.strike == 0. && g.cooldown == 0. && g.in_reach();
     if aiming {
-        s.dim(35, 710, 262, 65, DEEP, 228);
-        s.plate(&crate::sidearm::icon(), 49, 719, 1, false);
-        s.text(BOLD, 21, 129, 719, PAPER, "FBI SIDEARM");
-        let f = (1. - g.cooldown / crate::combat::SHOT_TIME).clamp(0., 1.);
-        s.rect(130, 751, 143, 5, LINE);
-        s.rect(
-            130,
-            751,
-            (143. * f) as i32,
-            5,
-            if f == 1. { CYAN } else { PEACH },
-        );
         s.dim(1051, 710, 354, 65, DEEP, 219);
-        s.text(BOLD, 21, 1071, 718, WHITE, "LMB / SPACE   Fire");
+        let (action, ink) = if g.reload > 0. {
+            ("WASD   Move while reloading", PEACH)
+        } else if g.strike > 0. {
+            ("WASD   Keep moving", PEACH)
+        } else if g.ammo.loaded > 0 {
+            ("LMB / SPACE   Fire", WHITE)
+        } else if g.ammo.reserve > 0 {
+            ("R / Trigger   Reload", PEACH)
+        } else if strike {
+            ("F   Strike now", CYAN)
+        } else if opening {
+            ("F   Strike up close", PEACH)
+        } else {
+            ("No rounds left", ROSE)
+        };
+        s.text(BOLD, 21, 1071, 718, ink, action);
+        if strike && g.ammo.total() > 0 {
+            s.right(BOLD, 20, 1388, 719, CYAN, "F  Strike");
+        }
         s.text(
             MONO,
             20,
@@ -420,15 +497,78 @@ fn field(s: &mut Sheet, g: &Game) {
             },
         );
     } else {
-        if g.hint_timer > 0. || g.outdoor() {
-            s.dim(35, 718, 345, 57, DEEP, 225);
-            s.text(BOLD, 22, 53, 735, WHITE, "WASD   Walk     SHIFT   Run");
-        }
         s.dim(986, 718, 419, 57, DEEP, 225);
-        s.text(BOLD, 20, 1004, 736, WHITE, "HOLD RMB / TAP Q   Aim");
+        if strike {
+            s.text(BOLD, 20, 1004, 736, CYAN, "F   Strike now");
+            s.right(BOLD, 20, 1240, 736, WHITE, "Q   Aim");
+        } else if opening && g.ammo.total() == 0 && g.strike == 0. {
+            s.text(BOLD, 20, 1004, 736, PEACH, "F   Strike up close");
+        } else {
+            s.text(BOLD, 20, 1004, 736, WHITE, "HOLD RMB / TAP Q   Aim");
+        }
         s.rect(1258, 731, 1, 31, LINE);
         s.center(MONO, 20, 1330, 736, PAPER, "ESC Menu");
     }
+}
+
+fn cartridge(s: &mut Sheet, x: i32, y: i32, ink: Ink) {
+    s.rect(x - 1, y - 9, 3, 2, ink);
+    s.rect(x - 2, y - 7, 5, 4, ink);
+    s.rect(x - 3, y - 2, 7, 9, ink);
+    s.rect(x - 3, y + 8, 7, 2, ink);
+}
+
+fn ammunition(s: &mut Sheet, g: &Game) {
+    let loaded = g.ammo.loaded;
+    let color = if loaded <= 2 { ROSE } else { PAPER };
+    s.dim(35, 691, 353, 84, DEEP, 237);
+    s.plate(&crate::sidearm::icon(), 51, 708, 1, false);
+    s.rect(130, 706, 1, 50, LINE);
+    s.text(BOLD, 31, 148, 695, color, &format!("{loaded:02}"));
+    s.text(MONO, 19, 192, 704, FAINT, "LOADED");
+    for i in 0..MAGAZINE {
+        cartridge(
+            s,
+            153 + i32::from(i) * 14,
+            744,
+            if i < loaded { color } else { LINE },
+        );
+    }
+    s.text(
+        BOLD,
+        31,
+        270,
+        695,
+        if g.ammo.reserve == 0 { ROSE } else { PAPER },
+        &format!("{:02}", g.ammo.reserve),
+    );
+    s.text(MONO, 19, 313, 704, FAINT, "SPARE");
+    let (action, ink, progress) = if g.reload > 0. {
+        ("Reloading", PEACH, 1. - g.reload / RELOAD_TIME)
+    } else if g.strike > 0. {
+        ("Strike", PEACH, 1. - g.strike / STRIKE_TIME)
+    } else if g.ammo.total() == 0 {
+        ("Empty", ROSE, 0.)
+    } else {
+        let label = if g.ammo.reserve == 0 {
+            "Last mag"
+        } else if loaded == MAGAZINE {
+            "Ready"
+        } else {
+            "R  Reload"
+        };
+        let ink = if loaded == 0 {
+            ROSE
+        } else if loaded == MAGAZINE {
+            FAINT
+        } else {
+            CYAN
+        };
+        (label, ink, 1. - g.cooldown / SHOT_TIME)
+    };
+    s.text(BOLD, 21, 270, 733, ink, action);
+    s.rect(35, 770, 353, 5, LINE);
+    s.rect(35, 770, (353. * progress) as i32, 5, ink);
 }
 fn toast(s: &mut Sheet, label: &str, y: i32) {
     let w = s.fonts.width(BOLD, 22, label) + 55;
@@ -491,7 +631,11 @@ fn combat(s: &mut Sheet, g: &Game) {
     }
     if g.aim_active() {
         let gap = 5 + (g.flash * 42.) as i32;
-        let color = if g.on_target(g.reticle) {
+        let color = if g.reload > 0. || g.strike > 0. {
+            PEACH
+        } else if g.ammo.loaded == 0 {
+            FAINT
+        } else if g.on_target(g.reticle) {
             CYAN
         } else if g.over_foe(g.reticle) {
             ROSE
@@ -514,6 +658,17 @@ fn combat(s: &mut Sheet, g: &Game) {
         }
         fx.rect(aim.x - 1, aim.y - 1, 3, 3, NIGHT);
         fx.dot(aim.x, aim.y, WHITE);
+        if g.reload > 0. {
+            let y = aim.y + 13;
+            fx.rect(aim.x - 13, y, 27, 4, NIGHT);
+            fx.rect(
+                aim.x - 12,
+                y + 1,
+                (25. * (1. - g.reload / RELOAD_TIME)) as i32,
+                2,
+                PEACH,
+            );
+        }
     }
     if g.aim_active() && g.threat() {
         let pos = shot::target(g, g.foe_position()).0;
@@ -570,6 +725,18 @@ fn inventory(s: &mut Sheet, g: &Game) {
     s.card(102, 73, 1236, 663);
     s.seal(179, 135, PEACH);
     s.text(SERIF, 61, 222, 104, WHITE, "Field bag");
+    s.text(MONO, 21, 574, 127, FAINT, "SIDEARM");
+    s.text(
+        BOLD,
+        21,
+        683,
+        127,
+        if g.ammo.loaded == 0 { ROSE } else { PAPER },
+        &format!(
+            "{:02} LOADED  /  {:02} SPARE",
+            g.ammo.loaded, g.ammo.reserve
+        ),
+    );
     s.right(MONO, 21, 1094, 127, FAINT, "AGENT HEALTH");
     health(s, g, 1136, 137);
     s.rect(154, 187, 1133, 1, LINE);
@@ -655,6 +822,8 @@ fn inventory(s: &mut Sheet, g: &Game) {
             "U    Drink tonic"
         } else if item == Item::Strip {
             "U    Use at lightbox"
+        } else if g.reload > 0. {
+            "Reload paused"
         } else {
             "Equipped"
         };
@@ -772,6 +941,25 @@ fn dialogue(s: &mut Sheet, g: &Game, t: Talk) {
         let act = line.action;
         let w = s.key(380, 681, "E", PEACH);
         s.text(BOLD, 22, 397 + w, 685, WHITE, act);
+    }
+    if t == Talk::Confront {
+        let total = g.ammo.total();
+        let low = i32::from(total) < g.vale_health();
+        let hint = if low && !g.ammo.boxes_left() {
+            "No boxes left • strike up close with F"
+        } else if low {
+            "Ammo low • search for more or strike up close with F"
+        } else {
+            "R   Reload     F   Strike up close"
+        };
+        s.text(
+            MONO,
+            18,
+            380,
+            735,
+            if low { ROSE } else { FAINT },
+            &format!("{total:02} ROUNDS    {hint}"),
+        );
     }
     s.right(MONO, 18, 1315, 735, FAINT, "ESC   Back");
 }

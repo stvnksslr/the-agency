@@ -39,6 +39,7 @@ fn trigger(cue: Cue) -> Trigger {
         surface: Surface::Wood,
         side: 1.,
         running: false,
+        creeping: false,
         world: Scene::Suite,
         fast: false,
     }
@@ -51,7 +52,7 @@ fn every_effect_is_finite_audible_and_releases() {
         Thunder, Motor, Unlatch, CarDoor, Radio, Advance, Develop, Pin, Select, Back, Cloth, Call,
         Claw, Windup, Mark, Seal, Burst, Scatter, Deflect, Record, Drop, Door, Step, Splash, Paper,
         Tap, Wrong, Open, Glass, Growl, Fire, Hit, Hurt, Ash, Brooch, Lift, Shutter, Reveal, Rush,
-        Ward, Bell, Lost, Heal,
+        Ward, Bell, Lost, Heal, Ammo, Reload, Dry, Strike, Stir, Knock,
     ] {
         let mut voice = fx::Voice::new(trigger(c), 41924);
         let mut peak = 0_f32;
@@ -176,8 +177,12 @@ fn paused_warnings_resume_in_phase_and_never_replay_after_a_reset() {
     use Cue::*;
     for cue in [
         Motor, Unlatch, CarDoor, Windup, Mark, Seal, Scatter, Reveal, Rush, Burst, Ash, Brooch,
+        Reload, Strike,
     ] {
         let mut g = Game::default();
+        if cue == Windup {
+            g.foe.windup = 0.73;
+        }
         g.scene = if matches!(cue, Motor | Unlatch | CarDoor) {
             Scene::Arrival
         } else {

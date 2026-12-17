@@ -6,7 +6,7 @@ Bracken House, October 1998. It’s 00:38 and rain is sweeping across the waterf
 
 [Play in a desktop browser](https://stvnksslr.github.io/the-agency/) with WebGL 2, a keyboard and a mouse. Select **Start case** to enable sound. **Quit** returns to the title screen.
 
-On Windows, extract the ZIP and open **The Agency.exe**. Art, fonts and sound are built in. Press **F11** for fullscreen. The case lasts for one session. Restarting, reloading or closing the game clears progress.
+On Windows, extract the ZIP and open **The Agency.exe**. Art, fonts and sound are built in. Press **F11** for fullscreen. The case lasts for one session. Restarting the case, refreshing the page or closing the game clears progress.
 
 During the drive in, press **Esc** to pause or **Space** to skip ahead to the quay. Hold **right mouse** or tap **Q** at any point in the arrival to start in Witness.
 
@@ -20,12 +20,15 @@ The high **Survey** view and the over-the-shoulder **Witness** view show the sam
 | --- | --- |
 | WASD | Walk relative to the camera in either view |
 | Shift | Run in Survey |
+| Hold C | Creep quietly in either view. In the bag, tap C to combine evidence. |
 | Hold right mouse | Aim in Witness. Release to return to Survey. |
 | Q | Toggle Witness by keyboard. Holding right mouse takes over. |
 | Arrows | Walk in Survey, look in Witness, select in menus |
 | E / Enter | Interact, advance dialogue, confirm or record an observation. Face the subject in Witness. |
 | 1 / 2 or click | Choose a reply |
 | Left click / Space | Fire once while aiming. Releasing right mouse or toggling Q off stops firing immediately. Space also skips the arrival. |
+| R | Reload in either view. Inside the bag, rotate the selected item. |
+| F | Strike with the sidearm at close range. In Witness, face the enemy. |
 | J | Open or close the case file |
 | Tab / I | Open or close the field bag |
 | Esc | Cancel, back out of a conversation or open the pause menu |
@@ -54,9 +57,15 @@ Six case findings unlock an accusation. Four extra leads can test a theory or he
 
 The bag, case file and menus pause the action. Drag items on the grid or select with the arrows and press **E** to pick up and place. **R** rotates, right click cancels a move, **C** combines compatible evidence and **U** uses the selected item.
 
-Three diamonds show your health. The tonic in the bag restores up to two points once. Your sidearm starts equipped. Aim to bring up the reticle. Mint means a hit can land. Red means the target is obstructed or protected. The small bar below the sidearm fills when you can fire again.
+**Move quietly.** In 2B and the laundry, watch the noise bar. Normal steps fill it. Stop or hold **C** to let it fall. Running, firing, reloading or swinging the gun wakes the dead immediately. Keep your distance even when creeping. You can collect both leads without a fight.
 
-You can leave the optional encounters through the same door or elevator. Damage to those enemies persists. Defeating them weakens the final opponent. If you fall, press **E** to retry the encounter with full health and your findings intact. A tonic you had when the encounter started is restored on retry.
+**Count your rounds.** The sidearm starts with seven loaded and fourteen spare. The bag and the lower-left display show both counts. In Survey, three brass cartridges mark a box. Press **E** nearby for five spare rounds. Each box can be taken once.
+
+**Pick your opening.** Aim for a mint reticle. Red means the target is obstructed or protected. Misses and deflections still cost a round. Press **R** to top up without losing rounds. You can move and change views during the 1.2-second reload. The bar fills as the gun comes back up. Pulling the trigger on an empty magazine starts a reload if you have spares. Press again when ready to shoot.
+
+**Keep a way out.** Press **F** within arm’s reach to interrupt a lunge or hit an exposed enemy. A strike takes longer to recover from than a shot. You can also retreat through the door or elevator. Damage to the dead and the ammo you spent carry over. Putting the dead to rest weakens the final opponent.
+
+Three diamonds show your health. A red edge and a stronger heartbeat warn you when one remains. The tonic restores up to two points once. If you fall, press **E** to retry with full health and your findings intact. Your loaded rounds, spares, ammo boxes and tonic return to their state at the start of that encounter.
 
 ## Hints if you get stuck · spoilers below
 
@@ -64,6 +73,7 @@ You can leave the optional encounters through the same door or elevator. Damage 
 2. Use the lightbox on the right in 3A. Preview with **1–4** and pin each visitor with **E**, or click the two thumbnails. Compare the visitors with the mirror. What does the lamp rule out?
 3. Check the portrait beside the fourth-floor elevator. Compare the silver moth and the split brow. The timecard in 3B can help you test the porter’s account.
 4. For an independent test, stand near the middle of the rug in 4A. Press **Q** or aim toward the mirror. Keep the owner, lamp and reflected lamp visible and press **E**. This observation plus a supernatural assessment protects you from the first hit.
-5. When you confront the culprit, move out of the path marked by arrows and leave the circle before the gold ring reaches its edge. **In range** means you’re in danger. **Clear** means you’re outside the marked area. Both indicators work in either view. Aim and fire when the cloak folds. An unprotected hit can let the vampire recover health.
+5. Check the table on the second-floor landing, the bench in 2B, the desk in 3B and the right bench in 4A for ammunition. You can still reach the last box during the fight.
+6. When you confront the culprit, move out of the path marked by arrows and leave the circle before the gold ring reaches its edge. **In range** means you’re in danger. **Clear** means you’re outside the marked area. Both indicators work in either view. Reload while dodging. Fire or step in and strike when the cloak folds. An unprotected hit can let the vampire recover health.
 
 The closing report records your assessment, discoveries and encounters. Press **E** to play again or **Esc** for the menu.

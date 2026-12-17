@@ -12,16 +12,23 @@ const LIT: Ink = 0x487586;
 const SKY: Ink = 0x79989f;
 
 pub(super) fn draw(pose: &Pose) -> Plate {
-    let mut cel = Plate::new(224, 316, 0);
+    // The leading hand swings past the usual sightline during a strike.
+    let mut cel = Plate::new(244, 316, 0);
     let elbow = pose.elbow - ELBOW;
     let wrist = pose.wrist - WRIST;
     far_sleeve(&mut Brush {
         ink: &mut cel,
         attach: |v: Vec2| {
             let follow = smooth((v.x - 74.) / 53.);
-            v.lerp(pose.wrist + pose.twist.rotate(v - WRIST), follow)
+            v.lerp(
+                pose.wrist + pose.twist.rotate(v - WRIST) + pose.support,
+                follow,
+            )
         },
     });
+    if pose.support.y > 0. {
+        hand::magazine(&mut cel, pose);
+    }
     // Skin the cut panels to the projected joints. Rotating a flat panel
     // along the projected bone would flip it when the elbow passes under
     // the wrist. The overlapping folds absorb the change in length.

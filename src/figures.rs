@@ -514,9 +514,13 @@ pub fn zombie(g: &Game) -> Plate {
     face.line(28, 30, 30, 33, 0x193031);
     for x in [20, 34] {
         face.oval(x, 26, 6, 5, 0x192532);
-        face.oval(x, 26, 4, 2, 0x33979d);
-        face.rect(x - 1, 25, 4, 2, 0x78fff4);
-        face.dot(x, 26, 0xffffff);
+        if g.foe.alert || g.foe.hp == 0 {
+            face.oval(x, 26, 4, 2, 0x33979d);
+            face.rect(x - 1, 25, 4, 2, 0x78fff4);
+            face.dot(x, 26, 0xffffff);
+        } else if g.foe.noise >= 0.4 {
+            face.rect(x - 2, 26, 5, 1, 0x74c9b2);
+        }
     }
     face.line(14, 19, 22, 22, 0xacc297);
     face.rect(13, 32, 5, 1, 0x87b4a0);

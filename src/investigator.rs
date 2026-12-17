@@ -212,6 +212,21 @@ pub fn reflection(g: &Game, view: &Rig) -> Plate {
     p
 }
 
+// The magazine comes free after the catch clicks and seats at 0.76 s.
+// Both camera drawings and the mirror use the simulation clock.
+fn handling(g: &Game) -> (f32, f32) {
+    let t = crate::combat::RELOAD_TIME - g.reload;
+    let reload = smooth(t / 0.24) * smooth(g.reload / 0.29);
+    let punch =
+        smooth((crate::combat::STRIKE_TIME - g.strike) / 0.12) * smooth((g.strike - 0.52) / 0.4);
+    (reload, punch)
+}
+
+fn magazine_travel(g: &Game) -> f32 {
+    let t = crate::combat::RELOAD_TIME - g.reload;
+    smooth((t - 0.07) / 0.29) * smooth((0.76 - t) / 0.31)
+}
+
 fn pose(g: &Game, pitch: f32, yaw: f32, facing: Vec2, velocity: Vec2, legs_only: bool) -> Survey {
     let mut p = Plate::new(72, 60, 0);
     let rotate = Vec2::from_angle(yaw);
@@ -226,10 +241,16 @@ fn pose(g: &Game, pitch: f32, yaw: f32, facing: Vec2, velocity: Vec2, legs_only:
     let front = face.y > 0.38;
     let profile = face.y.abs() <= 0.38;
     let angle = (g.stride * 4.).round() * std::f32::consts::FRAC_PI_4;
-    let swing = if g.walking { angle.sin() } else { 0. };
+    let swing = if g.walking {
+        angle.sin() * if g.creeping { 0.62 } else { 1. }
+    } else {
+        0.
+    };
     let rise = if g.walking { angle.cos() } else { 0. };
     let up = (rise.abs() * if g.running { 2. } else { 1. }).round() as i32;
-    let armed = g.armed() && (g.aiming || g.flash > 0. || g.lens > 0.35);
+    let (reload, punch) = handling(g);
+    let armed =
+        g.armed() && (g.aiming || g.flash > 0. || g.lens > 0.35 || g.reload > 0. || punch > 0.);
     let width = if profile {
         1
     } else if side != 0 {
@@ -241,7 +262,7 @@ fn pose(g: &Game, pitch: f32, yaw: f32, facing: Vec2, velocity: Vec2, legs_only:
     let near = if side < 0 { -right } else { right };
     let hip = if front { 1 } else { -1 };
     let lean = if armed {
-        side
+        side + (face.x * punch * 3.).round() as i32
     } else {
         (motion.x * if g.running { 2.6 } else { 1.3 }).round() as i32
     };
@@ -308,6 +329,8 @@ fn pose(g: &Game, pitch: f32, yaw: f32, facing: Vec2, velocity: Vec2, legs_only:
     // this full-length drawing even when the player sees the close pose.
     let join = if armed {
         smooth((g.lens - 0.12) / (CLOSE - 0.12))
+            .max(reload)
+            .max(punch)
     } else {
         0.
     };
@@ -318,8 +341,12 @@ fn pose(g: &Game, pitch: f32, yaw: f32, facing: Vec2, velocity: Vec2, legs_only:
     };
     let kick = if g.flash > 0.06 { 2 } else { 0 };
     let together = vec2(
-        chest as f32 + 14. * face.x + 7. * (-face.y).max(0.),
-        (18 - up - kick) as f32 + 2. * face.y + 5. * elevation,
+        chest as f32 + (14. + 5. * punch) * face.x + 7. * (-face.y).max(0.),
+        (18 - up - kick) as f32 + (2. + 4. * punch) * face.y + 5. * elevation,
+    )
+    .lerp(
+        vec2((chest + 7 * right + 4 * side) as f32, (22 - up) as f32),
+        reload,
     );
     let arm = |d: i32| {
         let shoulder = ivec2(chest + d * if profile { 3 } else { 7 }, 18 - up);
@@ -349,9 +376,10 @@ fn pose(g: &Game, pitch: f32, yaw: f32, facing: Vec2, velocity: Vec2, legs_only:
                 30 - up - reach - sway.abs() / 3 - if g.running { 3 } else { 0 },
             )
         };
+        let drop = if raised { 0. } else { magazine_travel(g) * 7. };
         let hand = hand
             .as_vec2()
-            .lerp(together + d as f32 * Vec2::X, join)
+            .lerp(together + vec2(d as f32, drop), join)
             .round()
             .as_ivec2();
         (shoulder, hand, armed && raised)
@@ -364,7 +392,9 @@ fn pose(g: &Game, pitch: f32, yaw: f32, facing: Vec2, velocity: Vec2, legs_only:
             // Foreshorten the small drawing along the same projected
             // heading as the actor. This also registers the flash in a turn.
             let dx = side * (face.x.abs() * 6.5).max(3. * (1. - join)).round() as i32;
-            let dy = (face.y * pitch.sin() * 6.5 + 2. * elevation * join).round() as i32
+            let dy = (face.y * pitch.sin() * 6.5 + 2. * elevation * join)
+                .lerp(-6., reload)
+                .round() as i32
                 - i32::from(g.flash > 0.06);
             let (x, y) = sidearm::small(p, b.x, b.y, dx, dy);
             *tip = ivec2(x, y);

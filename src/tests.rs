@@ -98,6 +98,13 @@ impl Play {
         }
     }
     fn walk(&mut self, point: Vec2) {
+        self.move_to(point, false);
+    }
+    fn creep(&mut self, point: Vec2) {
+        self.move_to(point, true);
+        assert!(!self.game().threat());
+    }
+    fn move_to(&mut self, point: Vec2, quiet: bool) {
         for _ in 0..700 {
             let delta = point - self.game().player;
             if delta.length() < 0.10 {
@@ -105,6 +112,9 @@ impl Play {
             }
             let v = Vec2::from_angle(shot::rig(self.game()).yaw).rotate(delta.normalize());
             let mut keys = vec![];
+            if quiet {
+                keys.push(KeyC);
+            }
             if v.x.abs() > 0.38 {
                 keys.push(if v.x > 0. { KeyD } else { KeyA });
             }
@@ -366,6 +376,173 @@ fn survey_clicks_are_not_queued_when_aim_starts() {
 }
 
 #[test]
+fn reloading_survives_view_changes_doors_and_panels_but_r_still_rotates_in_the_bag() {
+    let mut p = Play::new();
+    p.enter();
+    p.key(KeyQ);
+    p.key(Space);
+    p.key(KeyR);
+    assert!(p.game().sound.contains(&game::Cue::Reload));
+    assert!(p.game().aim_active());
+    p.key(KeyR);
+    p.key(Space);
+    let left = p.game().reload;
+    assert!(left > 0. && left < combat::RELOAD_TIME);
+    assert_eq!(p.game().shots, 1);
+    for key in [Tab, KeyJ, Escape] {
+        p.key(key);
+        p.key(KeyR);
+        if key == Tab {
+            assert!(p.game().bag.held.unwrap().turned);
+        }
+        p.wait(100);
+        p.key(key);
+        assert_eq!(p.game().panel, Panel::None);
+        assert_eq!(p.game().reload, left);
+        assert_eq!(p.game().ammo.loaded, 6);
+        assert_eq!(p.game().ammo.reserve, 14);
+    }
+    p.key(KeyQ);
+    p.walk(vec2(0., 6.32));
+    p.key(KeyE);
+    assert_eq!(p.game().scene, Scene::Court);
+    assert!(p.game().reload > 0. && p.game().reload < left);
+    p.wait(80);
+    assert_eq!(p.game().reload, 0.);
+    assert_eq!((p.game().ammo.loaded, p.game().ammo.reserve), (7, 13));
+    p.mouse_frame(&[], Some(DISPLAY * 0.5), true, true, Vec2::ZERO);
+    p.key(KeyR);
+    assert!(!p.game().aim_active());
+    p.hold(80, None);
+    assert!(p.game().aim_active());
+    assert_eq!((p.game().ammo.loaded, p.game().ammo.reserve), (7, 12));
+}
+
+#[test]
+fn both_optional_leads_can_be_taken_quietly_and_the_ammo_box_stays_empty() {
+    let mut p = Play::new();
+    p.infected();
+    for _ in 0..32 {
+        p.key(KeyW);
+    }
+    assert!(p.game().foe.noise > 0.4);
+    p.wait(60);
+    assert_eq!(p.game().foe.noise, 0.);
+    p.creep(vec2(-2.94, 5.47));
+    p.key(KeyE);
+    assert!(p.game().sound.contains(&game::Cue::Ammo));
+    assert_eq!(p.game().ammo.reserve, 19);
+    assert_eq!(p.game().nearby(), None);
+    p.key(KeyE);
+    assert_eq!(p.game().ammo.reserve, 19);
+    p.creep(vec2(-3.41, 2.48));
+    p.examine(-3.41, 2.48, Fact::Letter);
+    p.creep(vec2(0., 6.32));
+    p.leave();
+    p.visit(3.36, Scene::Vacant);
+    assert!(
+        !p.game()
+            .spots()
+            .any(|s| matches!(s, building::Spot::Ammo(_)))
+    );
+    p.leave();
+    p.floor(Digit0, Scene::Basement);
+    p.creep(vec2(3.75, 2.31));
+    p.examine(3.75, 2.31, Fact::Ledger);
+    p.creep(vec2(0., 1.87));
+    assert_eq!(p.game().cleared(), 0);
+    assert_eq!((p.game().shots, p.game().health), (0, MAX_HP));
+    assert_eq!(p.game().ammo.total(), 26);
+}
+
+#[test]
+fn all_four_boxes_are_reachable_and_the_last_dry_click_points_to_melee() {
+    let mut p = Play::new();
+    p.enter();
+    p.floor(Digit2, Scene::Second);
+    p.walk(vec2(3.36, 5.42));
+    p.key(KeyE);
+    assert_eq!(p.game().ammo.reserve, 19);
+    p.visit(3.36, Scene::Vacant);
+    p.creep(vec2(-2.94, 5.47));
+    p.key(KeyE);
+    p.creep(vec2(0., 6.32));
+    p.leave();
+    p.floor(Digit3, Scene::Third);
+    p.visit(3.36, Scene::Porter);
+    p.walk(vec2(2.35, 2.45));
+    p.key(KeyE);
+    assert_eq!(p.game().ammo.reserve, 29);
+    p.examine(3.46, 2.42, Fact::Alibi);
+    p.leave();
+    p.floor(Digit4, Scene::Fourth);
+    p.visit(-3.36, Scene::Suite);
+    p.walk(vec2(3.32, 5.07));
+    assert!(p.game().ammo.boxes_left());
+    p.key(KeyE);
+    assert!(!p.game().ammo.boxes_left());
+    assert_eq!(p.game().ammo.total(), 41);
+    p.key(KeyQ);
+    for _ in 0..41 {
+        if p.game().ammo.loaded == 0 {
+            p.key(KeyR);
+            p.wait(75);
+        }
+        p.key(Space);
+        p.wait(19);
+    }
+    assert_eq!(p.game().ammo.total(), 0);
+    p.key(Space);
+    assert_eq!(p.game().shots, 41);
+    assert!(p.game().sound.contains(&game::Cue::Dry));
+    assert!(p.game().message.contains("Press F"));
+}
+
+#[test]
+fn the_warning_at_2b_sounds_once_and_creeping_still_requires_distance() {
+    let mut p = Play::new();
+    p.enter();
+    p.floor(Digit2, Scene::Second);
+    p.walk(vec2(1.53, 1.85));
+    assert_eq!(p.game().sound_caption(), Some("One knock from inside 2B"));
+    p.wait(110);
+    p.walk(vec2(0., 1.85));
+    p.walk(vec2(1.53, 1.85));
+    assert_eq!(p.game().sound_caption(), None);
+    p.visit(3.36, Scene::Vacant);
+    p.creep(vec2(1.7, 3.98));
+    assert_eq!(p.game().foe.noise, 0.);
+    p.move_to(vec2(1.7, 3.39), true);
+    assert!(p.game().creeping && p.game().threat());
+    p.leave();
+    p.visit(3.36, Scene::Vacant);
+    p.walk(vec2(-3.23, 5.80));
+    assert!(p.game().threat() && !p.game().running);
+    assert_eq!(p.game().shots, 0);
+}
+
+#[test]
+fn retry_restores_the_room_entry_load_and_its_unopened_box() {
+    let mut p = Play::new();
+    p.infected();
+    let before = p.game().ammo;
+    p.creep(vec2(-2.94, 5.47));
+    p.key(KeyE);
+    p.key(KeyQ);
+    p.key(Space);
+    assert_eq!(p.game().ammo.total(), 25);
+    assert!(p.game().threat());
+    p.wait(1200);
+    assert_eq!(p.game().panel, Panel::Down);
+    p.key(KeyE);
+    assert_eq!(p.game().ammo, before);
+    assert_eq!((p.game().reload, p.game().strike), (0., 0.));
+    p.creep(vec2(-2.94, 5.47));
+    p.key(KeyE);
+    assert_eq!(p.game().ammo.reserve, 19);
+}
+
+#[test]
 fn no_shooting_through_panels_and_no_right_click_latch() {
     let mut p = Play::new();
     p.key(Space);
@@ -450,7 +627,10 @@ fn survey_ignores_fire_and_leaves_the_pointer_available_for_the_hud() {
     assert_eq!(p.game().facing, facing);
     assert!(!p.game().threat());
     p.wait(40);
+    assert!(!p.game().threat());
+    p.frame(&[ShiftLeft, KeyW], None, false);
     assert!(p.game().threat());
+    let facing = p.game().facing;
     p.frame(&[], Some(p.aim_at_foe()), true);
     p.key(Space);
     assert_eq!(p.game().shots, 0);
@@ -632,7 +812,9 @@ fn complete_case_in_each_time_step_with_optional_encounters() {
                 }
             }
         }
-        assert_eq!(marks.len(), 46, "{fps} FPS, instant {instant}");
+        assert_eq!(marks.len(), 48, "{fps} FPS, instant {instant}");
+        assert!(g.ammo.taken(building::Cache::Kells));
+        assert_eq!(usize::from(g.ammo.total()) + g.shots, 26);
         assert_eq!(visited.len(), building::PLAYABLE.len());
         assert_eq!(g.scene, Scene::Report);
         assert_eq!(g.retries, 0);
@@ -653,6 +835,8 @@ fn complete_case_in_each_time_step_with_optional_encounters() {
         assert_eq!(g.file.count(), 0);
         assert_eq!(g.cleared(), 0);
         assert!(g.boss.is_none());
+        assert_eq!(g.ammo, combat::Ammo::default());
+        assert_eq!(g.reload, 0.);
     }
 }
 
@@ -770,6 +954,18 @@ fn evidence_out_of_order_and_mistaken_theory_still_reach_the_finale() {
     assert_eq!(g.foe.hp, 20);
     assert_eq!(g.file.count(), 6);
     assert!(g.nearby().is_none());
+    let before = g.ammo;
+    // The exit and mirror are locked during the fight, but the side
+    // bench still offers one box, even after Vale begins his reveal.
+    p.walk(vec2(3.41, 4.84));
+    assert_eq!(
+        p.game().nearby(),
+        Some(game::Spot::Ammo(game::Cache::Suite))
+    );
+    p.key(KeyE);
+    assert_eq!(p.game().ammo.reserve, before.reserve + 5);
+    assert_eq!(p.game().nearby(), None);
+    p.walk(vec2(-0.07, 3.64));
     p.key(KeyQ);
     for _ in 0..1700 {
         if p.game().health < MAX_HP {
@@ -798,6 +994,11 @@ fn evidence_out_of_order_and_mistaken_theory_still_reach_the_finale() {
     assert_eq!(p.game().retries, 1);
     assert_eq!(p.game().health, MAX_HP);
     assert!(p.game().bag.has(Item::Tonic));
+    assert_eq!(p.game().ammo, before);
+    assert_eq!(
+        p.game().spots().collect::<Vec<_>>(),
+        [game::Spot::Ammo(game::Cache::Suite)]
+    );
     assert_eq!(p.game().file.count(), 6);
     assert_eq!(p.game().scene, Scene::Suite);
     assert_eq!(p.game().foe.hp, 20);
@@ -968,6 +1169,7 @@ fn fleeing_either_zombie_does_not_reset_its_health_or_force_a_fight() {
     assert_eq!(p.game().foe.hp, FOE_HP - 1);
     p.floor(Digit2, Scene::Second);
     assert_eq!(p.game().undead_hp, [FOE_HP - 1; 2]);
+    assert_eq!((p.game().ammo.loaded, p.game().ammo.reserve), (5, 14));
     p.visit(3.36, Scene::Vacant);
     assert_eq!(p.game().foe.hp, FOE_HP - 1);
     p.wait(50);
@@ -984,6 +1186,10 @@ fn fleeing_either_zombie_does_not_reset_its_health_or_force_a_fight() {
     p.leave();
     p.floor(Digit0, Scene::Basement);
     assert_eq!(p.game().foe.hp, FOE_HP - 1);
+    let arrival = p.game().ammo;
+    p.key(KeyR);
+    assert!(p.game().threat());
+    assert_eq!(p.game().sound_caption(), Some("A low growl"));
     p.wait(1200);
     assert_eq!(p.game().panel, Panel::Down);
     p.key(Escape);
@@ -991,6 +1197,7 @@ fn fleeing_either_zombie_does_not_reset_its_health_or_force_a_fight() {
     assert_eq!(p.game().retries, 1);
     assert_eq!(p.game().health, MAX_HP);
     assert_eq!(p.game().foe.hp, FOE_HP - 1);
+    assert_eq!(p.game().ammo, arrival);
     assert!(p.game().file.has(Fact::Letter));
     p.floor(Digit2, Scene::Second);
     p.visit(3.36, Scene::Vacant);
@@ -1004,6 +1211,7 @@ fn fleeing_either_zombie_does_not_reset_its_health_or_force_a_fight() {
 fn optional_encounters_pause_and_restart_without_repeating_the_investigation() {
     let mut p = Play::new();
     p.infected();
+    p.frame(&[ShiftLeft, KeyW], None, false);
     for _ in 0..480 {
         if p.game().foe.windup > 0. {
             break;
@@ -1024,6 +1232,19 @@ fn optional_encounters_pause_and_restart_without_repeating_the_investigation() {
         assert_eq!(p.game().foe.windup, armed);
         assert_eq!(p.game().health, MAX_HP);
     }
+    p.key(KeyF);
+    assert!(p.game().sound.contains(&game::Cue::Strike));
+    assert_eq!(p.game().foe.hp, FOE_HP);
+    p.key(Tab);
+    p.wait(90);
+    assert_eq!(p.game().strike, combat::STRIKE_TIME);
+    p.key(Tab);
+    p.wait(10);
+    assert_eq!(p.game().foe.windup, 0.);
+    assert_ne!(p.game().sound_caption(), warning);
+    assert_eq!(p.game().foe.hp, FOE_HP - 1);
+    assert_eq!(p.game().ammo, combat::Ammo::default());
+    assert_eq!(p.game().health, MAX_HP);
     p.wait(800);
     assert_eq!(p.game().panel, Panel::Down);
     p.key(KeyE);

@@ -203,6 +203,8 @@ fn camera_contact_sheets() {
     // every GPU proof, including when the suite runs on concurrent threads.
     assert_eq!(frames.len(), 480);
     witness_motion(&mut frames);
+    survival(&mut frames);
+    supply_boxes(&mut frames);
     assert_eq!(frames.len() % 12, 0);
     let mut app = game_app();
     offscreen(&mut app);
@@ -215,6 +217,89 @@ fn camera_contact_sheets() {
     })
     .add_systems(Update, capture.in_set(CaseSet::Think));
     assert_eq!(run_stage(&mut app), AppExit::Success);
+}
+
+// Keep the film's camera frame numbers intact. The first sheet follows the
+// entire magazine exchange, the second checks the close strike in both views.
+fn survival(frames: &mut Vec<Game>) {
+    let mut g = view(Scene::Suite, vec2(0., 4.93), 0., 1.);
+    g.ammo.loaded = 0;
+    g.captions = true;
+    for i in 0..=36 {
+        g.tick(
+            &Input {
+                aim: true,
+                reload: i == 0,
+                ..default()
+            },
+            1. / 30.,
+        );
+        if i % 3 == 1 {
+            frames.push(g.clone());
+        }
+    }
+    assert_eq!(g.ammo.loaded, combat::MAGAZINE);
+    for aim in [false, true] {
+        let mut g = view(
+            Scene::Vacant,
+            vec2(1.7, 3.36),
+            0.,
+            if aim { 1. } else { 0. },
+        );
+        g.aiming = aim;
+        g.foe.pos = g.scene.zombie().unwrap().1;
+        g.foe.hp = game::FOE_HP;
+        g.health = 1;
+        g.ammo.loaded = 0;
+        g.ammo.reserve = 0;
+        for i in 0..=18 {
+            g.tick(
+                &Input {
+                    aim,
+                    strike: i == 1,
+                    ..default()
+                },
+                1. / 30.,
+            );
+            if [0, 2, 5, 7, 12, 18].contains(&i) {
+                frames.push(g.clone());
+            }
+        }
+        assert_eq!(g.foe.hp, game::FOE_HP - 1);
+    }
+}
+
+// One column per box. Walkable approach in Survey, close view, same view
+// after pickup. The supplies on the desk must not hide the timecard.
+fn supply_boxes(frames: &mut Vec<Game>) {
+    use building::{Cache, Spot};
+    for row in 0..3 {
+        for (scene, position, cache) in [
+            (Scene::Second, vec2(3.08, 5.42), Cache::Landing),
+            (Scene::Vacant, vec2(-2.75, 5.47), Cache::Kells),
+            (Scene::Porter, vec2(2.35, 2.45), Cache::Porter),
+            (Scene::Suite, vec2(2.99, 5.07), Cache::Suite),
+        ] {
+            let spot = Spot::Ammo(cache);
+            let look = shot::bearing(spot.at() - position).to_degrees();
+            let mut g = view(scene, position, look, if row == 0 { 0. } else { 1. });
+            g.aiming = row > 0;
+            assert_eq!(g.visible_spot(), Some(spot));
+            if row == 2 {
+                g.tick(
+                    &Input {
+                        aim: true,
+                        accept: true,
+                        ..default()
+                    },
+                    1. / 30.,
+                );
+                assert!(g.ammo.taken(cache));
+                assert_ne!(g.visible_spot(), Some(spot));
+            }
+            frames.push(g);
+        }
+    }
 }
 
 // Approach the lobby in Witness, look up and down while moving, then

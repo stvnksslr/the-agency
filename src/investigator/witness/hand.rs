@@ -9,6 +9,32 @@ pub(super) fn tip(pose: &Pose) -> Vec2 {
     pose.palm + pose.turn * REACH
 }
 
+pub(super) fn magazine(cel: &mut Plate, pose: &Pose) {
+    use sidearm::*;
+    // Keep the base in the support hand. Only expose the part that has
+    // cleared the bottom of the grip as the two hands separate.
+    let base = pose.wrist + pose.support + pose.twist.rotate(vec2(-16., -14.));
+    let length = (pose.support.y * 0.65).min(23.) as i32;
+    let mut p = Brush {
+        ink: cel,
+        attach: |v: Vec2| base + vec2(v.x - v.y * 0.24, v.y),
+    };
+    if length > 2 {
+        p.fill(BLACK, [(-6, 1), (-5, -length), (5, -length), (6, 1)]);
+        p.fill(SLATE, [(-4, 0), (-4, 1 - length), (4, 1 - length), (5, 0)]);
+        p.stroke(EDGE, [(-3, 0), (-3, 2 - length)]);
+        for y in (4..length - 1).step_by(4) {
+            p.dot(1, -y, BLACK);
+        }
+        if pose.fresh_magazine && length == 23 {
+            p.stroke(0xffbd65, [(-3, -22), (3, -22)]);
+        }
+    }
+    p.fill(0x883a35, [(-8, 1), (-5, -3), (4, -3), (5, 2), (-6, 5)]);
+    p.stroke(0xe28a52, [(-7, 0), (-4, -3), (3, -3)]);
+    p.stroke(0x532334, [(-3, 1), (4, 0)]);
+}
+
 pub(super) fn draw(cel: &mut Plate, pose: &Pose) {
     let mut hand = Brush {
         ink: cel,

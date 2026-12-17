@@ -11,6 +11,7 @@ use bevy::prelude::{Vec2, vec2};
 #[derive(Clone, Copy, Debug)]
 enum Action {
     Go(f32, f32),
+    Creep(f32, f32),
     Wait(f32),
     Press,
     Choice(usize),
@@ -19,6 +20,7 @@ enum Action {
     Develop,
     Mark(&'static str),
     Aim(f32),
+    Reload,
     Record,
     Fight,
 }
@@ -88,8 +90,17 @@ const RUN: &[Action] = {
         Press,
         Wait(0.58),
         Mark("11-kells"),
+        Creep(-2.94, 5.47),
+        Mark("11b-cartridges"),
+        Press,
+        Wait(0.66),
         Fight,
-        Wait(1.25),
+        Aim(0.35),
+        Reload,
+        Aim(0.57),
+        Mark("13b-reload"),
+        Aim(0.85),
+        Wait(0.5),
         Go(-3.51, 2.48),
         Press,
         Wait(0.54),
@@ -245,7 +256,7 @@ pub struct Driver {
     shown: u32,
     pub frames: usize,
 }
-fn direction(g: &Game, delta: Vec2) -> Vec2 {
+pub(crate) fn direction(g: &Game, delta: Vec2) -> Vec2 {
     let camera = Vec2::from_angle(shot::rig(g).yaw).rotate(delta);
     let step = std::f32::consts::FRAC_PI_4;
     Vec2::from_angle((camera.to_angle() / step).round() * step)
@@ -315,9 +326,14 @@ impl Driver {
             }
         }
         let interval = if g.boss.is_some() { 0.58 } else { 0.51 };
+        i.reload = g.reload == 0.
+            && g.ammo.reserve > 0
+            && (g.ammo.loaded == 0 || (!i.aim && g.ammo.loaded <= 3));
         // Let the recording show the shoulder view before each shot.
         if i.aim
             && g.aim_active()
+            && g.reload == 0.
+            && !i.reload
             && g.lens == 1.
             && self.time > 0.69
             && self.since_shot > interval
@@ -346,11 +362,12 @@ impl Driver {
         let mut i = Input::default();
         let mut label = None;
         let done = match action {
-            Go(x, z) => {
+            Go(x, z) | Creep(x, z) => {
                 let d = vec2(x, z) - g.player;
                 if d.length() <= 0.117 {
                     true
                 } else {
+                    i.creep = matches!(action, Creep(..));
                     i.axis = direction(g, d);
                     false
                 }
@@ -379,6 +396,12 @@ impl Driver {
             Mark(name) => {
                 label = Some(name);
                 i.aim = g.aiming;
+                i.creep = g.creeping;
+                true
+            }
+            Reload => {
+                i.aim = true;
+                i.reload = true;
                 true
             }
             Aim(t) => {

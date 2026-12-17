@@ -3,10 +3,12 @@ from __future__ import annotations
 
 from collections import defaultdict
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -14,6 +16,8 @@ DIST = ROOT / "dist"
 APP = DIST / "The Agency"
 LICENSES = APP / "Licenses"
 OUT = DIST / "The-Agency-Windows.zip"
+UPDATER = "Update The Agency.exe"
+REPO = "stvnksslr/the-agency"
 TARGET = "x86_64-pc-windows-msvc"
 
 
@@ -59,6 +63,32 @@ def collect_notices(metadata, output_dir=LICENSES, platform="Windows"):
     return file
 
 
+def build_updater(output, version, files):
+    # The Windows .NET Framework compiler produces a standalone desktop utility.
+    # Compile the actual package list into it so extraction only uses known paths.
+    compiler = Path(os.environ["SystemRoot"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+    source = ROOT / "tools" / "updater"
+    names = ", ".join(json.dumps(name) for name in files)
+    with TemporaryDirectory() as tmp:
+        build = Path(tmp) / "Build.cs"
+        build.write_text(f"""
+[assembly: System.Reflection.AssemblyInformationalVersion({json.dumps(version)})]
+internal static class Build {{
+    internal const string Repository = {json.dumps(REPO)};
+    internal const string Archive = {json.dumps(OUT.name)};
+    internal const string Folder = {json.dumps(APP.name)};
+    internal const string Updater = {json.dumps(UPDATER)};
+    internal static readonly string[] Files = {{ {names} }};
+}}
+""", encoding="utf-8")
+        subprocess.run([
+            compiler, "/nologo", "/target:winexe", "/platform:x64", "/optimize+",
+            "/warnaserror+", "/reference:System.IO.Compression.dll,System.Net.Http.dll",
+            f"/resource:{ROOT / 'screenshots' / 'arrival.png'},arrival.png",
+            f"/out:{output}", build, source / "Update.cs", source / "Window.cs",
+        ], check=True, cwd=ROOT)
+
+
 def main():
     host = subprocess.check_output(["rustc", "-vV"], text=True, cwd=ROOT)
     if sys.platform != "win32" or f"host: {TARGET}" not in host:
@@ -76,6 +106,11 @@ def main():
         name = f"OFL-{font}.txt"
         files.append(shutil.copyfile(ROOT / "design" / "type" / name, LICENSES / name))
 
+    version = next(p["version"] for p in metadata["packages"]
+                   if p["id"] == metadata["resolve"]["root"])
+    files.append(APP / UPDATER)
+    build_updater(files[-1], version, [f.relative_to(APP).as_posix() for f in files])
+
     # Only distribute the files explicitly staged above.
     temp = OUT.with_suffix(".zip.tmp")
     with ZipFile(temp, "w", compression=ZIP_DEFLATED, compresslevel=6) as z:
@@ -85,7 +120,7 @@ def main():
         if z.testzip() is not None or len(z.namelist()) != len(files):
             raise RuntimeError("Package verification failed")
     temp.replace(OUT)
-    print(f"{OUT.name} / {len(files)} files / {OUT.stat().st_size:,} bytes")
+    print(f"{OUT.name} / v{version} / {len(files)} files / {OUT.stat().st_size:,} bytes")
 
 
 if __name__ == "__main__":

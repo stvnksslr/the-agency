@@ -10,19 +10,22 @@ FPS = 30
 RATE = 48000
 
 
-def preview(source, *, witness=False):
+def preview(source, *, witness=False, survival=False):
     # Half-open frame ranges from the deterministic 30 fps route. The look
     # around 2A begins on the same Survey frame as the uninterrupted case.
+    # The new take includes creeping to Kit’s bench and changing magazines.
+    # Preserve the edit for the original 6442-frame take as well.
+    shift = 99 if survival else 0
     cuts = [
         (0, 477),       # Arrival and lobby
         (910, 1117),    # Elevator, second floor, 2A
         (216, 396),     # Camera test, same room
         (1118, 1158),   # Approach the scene
-        (1670, 1763),   # 2B
-        (2140, 2253),   # Third floor, 3A
-        (2746, 2835),   # Lightbox
-        (3925, 4019),   # Basement
-        (4320, 4377),   # Fourth floor, before the revelation
+        (1742, 1835) if survival else (1670, 1763),   # 2B
+        (2140 + shift, 2253 + shift),   # Third floor, 3A
+        (2746 + shift, 2835 + shift),   # Lightbox
+        (3925 + shift, 4019 + shift),   # Basement
+        (4320 + shift, 4377 + shift),   # Fourth floor, before the revelation
     ]
     camera = {2: "inspection"}
     if witness:
@@ -107,9 +110,9 @@ def main():
         name = "Witness"
         title = "Witness | Over the shoulder"
     elif args.preview:
-        if len(frames) != 6442:
+        if len(frames) not in (6442, 6541):
             raise SystemExit("Check the preview edit points against the new playthrough.")
-        inputs, length = preview(args.source)
+        inputs, length = preview(args.source, survival=len(frames) == 6541)
         name = "Bracken-House"
         title = "Bracken House | Gameplay preview"
     else:

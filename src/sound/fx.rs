@@ -33,6 +33,7 @@ impl Voice {
             Unlatch => (0.74, 0.24),
             CarDoor => (0.57, 0.37),
             Door => (0.83, 0.41),
+            Knock => (0.93, 0.54),
             Step => (0.27, 0.31),
             Splash => (0.44, 0.24),
             Call => (0.52, 0.25),
@@ -52,6 +53,11 @@ impl Voice {
             Shutter => (0.43, 0.29),
             Glass => (2.68, 0.67),
             Growl => (1.37, 0.47),
+            Stir => (0.75, 0.37),
+            Ammo => (0.47, 0.18),
+            Reload => (crate::combat::RELOAD_TIME, 0.18),
+            Dry => (0.14, 0.12),
+            Strike => (0.33, 0.20),
             Windup => (0.73, 0.26),
             Claw => (0.33, 0.35),
             Fire => (0.56, 0.51),
@@ -76,7 +82,7 @@ impl Voice {
             + noise.next()
                 * match event.cue {
                     Step | Splash | Windup | Growl | Hit => 0.084,
-                    Paper | Fire | Tap | Cloth | Door | Unlatch | CarDoor => 0.036,
+                    Paper | Fire | Tap | Cloth | Door | Unlatch | CarDoor | Strike | Stir => 0.036,
                     _ => 0.,
                 };
         Self {
@@ -105,13 +111,26 @@ impl Voice {
         let c = self.event.cue;
         let enemy = matches!(
             c,
-            Growl | Windup | Claw | Mark | Hit | Deflect | Reveal | Rush | Scatter | Ash | Brooch
+            Knock
+                | Stir
+                | Growl
+                | Windup
+                | Claw
+                | Mark
+                | Hit
+                | Deflect
+                | Reveal
+                | Rush
+                | Scatter
+                | Ash
+                | Brooch
         );
         let synced = c.follows_animation();
         self.suspended = p.hold && synced;
         if reset
             || p.mute
             || c == Lost && !p.down
+            || c == Windup && !p.winding_up
             || p.down && synced
             || matches!(c, Motor | Unlatch | CarDoor) && p.scene != Scene::Arrival
             || enemy && p.scene != self.event.world && p.scene != Scene::Report
@@ -338,7 +357,13 @@ impl Sound {
             Step | Splash => {
                 let shoe = self.env(0., 0.004, 0.17);
                 let toe = self.env(0.061, 0.003, 0.139);
-                let weight = if event.running { 1.18 } else { 0.94 };
+                let weight = if event.creeping {
+                    0.29
+                } else if event.running {
+                    1.18
+                } else {
+                    0.94
+                };
                 let hp = self.mid - self.brown;
                 let body = shoe
                     * (0.093 * sin((117. - t * 207.) * t * self.pitch) + self.brown * 0.75)
@@ -490,6 +515,42 @@ impl Sound {
                 * (0.40 * self.mid + 0.93 * self.brown + 0.12 * self.tone(89.))
         };
         match c {
+            Knock => {
+                // A single blow to the wood, then the pipes ringing in the wall.
+                self.env(0., 0.003, 0.27)
+                    * (0.19 * self.tone(137.) + 0.082 * self.tone(218.) + 0.55 * self.brown)
+                    + 0.10 * self.clack(0.004, 603.)
+                    + self.env(0.016, 0.011, 0.58) * 0.097 * self.note(0.016, 72.)
+                    + 0.033 * self.metal(0.052, 421., 0.84)
+            }
+            Stir => {
+                self.env(0., 0.18, 0.72)
+                    * (self.brown * 0.41 + self.mid * 0.093 + self.tone(101.) * 0.043)
+                    * (0.73 + 0.22 * self.tone(17.))
+            }
+            Ammo => {
+                0.13 * self.clack(0., 528.)
+                    + 0.052 * self.metal(0.051, 2130., 0.18)
+                    + 0.047 * self.metal(0.112, 1664., 0.24)
+                    + 0.043 * self.metal(0.19, 2020., 0.24)
+            }
+            Reload => {
+                // Catch, scrape of steel, the fresh magazine seating and
+                // a short, brighter snap as the slide comes forward.
+                0.19 * self.clack(0., 1460.)
+                    + 0.12 * self.clack(0.073, 762.)
+                    + self.env(0.065, 0.085, 0.26) * (0.14 * self.mid + 0.26 * self.brown)
+                    + self.env(0.46, 0.15, 0.31) * (0.16 * self.mid + 0.29 * self.brown)
+                    + 0.25 * self.clack(0.76, 612.)
+                    + 0.06 * self.metal(0.76, 1290., 0.14)
+                    + 0.17 * self.clack(0.96, 945.)
+                    + 0.22 * self.clack(1.044, 1570.)
+            }
+            Dry => 0.21 * self.clack(0., 1920.) + 0.059 * self.clack(0.026, 810.),
+            Strike => {
+                self.env(0., 0.074, 0.31)
+                    * (0.66 * self.brown + 0.19 * self.mid + 0.046 * sin(t * (158. - 216. * t)))
+            }
             Growl => {
                 let rasp = (self.tone(67.)
                     + 0.58 * self.tone(98.)

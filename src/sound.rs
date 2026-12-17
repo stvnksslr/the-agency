@@ -33,6 +33,8 @@ impl Cue {
             Motor
                 | Unlatch
                 | CarDoor
+                | Reload
+                | Strike
                 | Windup
                 | Mark
                 | Seal
@@ -56,6 +58,11 @@ impl Cue {
             Lift => ("Elevator bell", 1.4),
             Shutter => ("Camera shutter", 1.2),
             Glass => ("Glass rings", 1.65),
+            Knock => ("One knock from inside 2B", 1.6),
+            Stir => ("A ragged breath", 0.85),
+            Reload => ("Magazine slides into place", crate::combat::RELOAD_TIME),
+            Dry => ("An empty click", 0.72),
+            Ammo => ("Loose cartridges rattle", 0.92),
             Growl => ("A low growl", 1.2),
             Windup => ("A sharp intake of breath", 0.73),
             Claw => ("Claws swipe", 0.62),
@@ -116,6 +123,7 @@ struct Perspective {
     paused: bool,
     hold: bool,
     down: bool,
+    winding_up: bool,
     clock: f32,
     car: f32,
     enemy: f32,
@@ -124,7 +132,11 @@ impl Perspective {
     fn listen(g: &Game) -> Self {
         let right = shot::rig(g).transform.right().xz();
         let azimuth = |p: Vec2| (p - g.player).dot(right);
-        let enemy = azimuth(g.foe_position());
+        let enemy = azimuth(if g.scene == Scene::Second {
+            crate::game::B
+        } else {
+            g.foe_position()
+        });
         let paused = matches!(g.panel, Panel::Pause | Panel::Down);
         Self {
             scene: g.scene,
@@ -143,6 +155,7 @@ impl Perspective {
             paused,
             hold: g.panel != Panel::None && g.health > 0,
             down: g.health <= 0,
+            winding_up: g.foe.windup > 0.,
             clock: g.clock,
             car: (g.car().x * 0.11).clamp(-0.54, 0.89),
             enemy: enemy / (1.42 + enemy.abs()),
@@ -156,6 +169,7 @@ struct Trigger {
     surface: Surface,
     side: f32,
     running: bool,
+    creeping: bool,
     world: Scene,
     fast: bool,
 }
@@ -191,6 +205,7 @@ impl Events {
                     -1.
                 },
                 running: g.running,
+                creeping: g.creeping,
                 world: g.scene,
                 fast: g.boss.is_some_and(|b| b.enraged),
             });

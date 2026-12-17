@@ -142,13 +142,14 @@ impl Scene {
             Arrival | Report => &[],
             Court => &[Door, Car],
             Lobby => &[Lift, Superintendent, Directory, Exit],
-            Second | Third => &[Lift, RoomA, RoomB],
+            Second => &[Lift, RoomA, RoomB, Ammo(Cache::Landing)],
+            Third => &[Lift, RoomA, RoomB],
             Fourth => &[Lift, RoomA, Portrait],
             Crime => &[Exam, Camera, Exit],
-            Vacant => &[Letter, Exit],
+            Vacant => &[Letter, Exit, Ammo(Cache::Kells)],
             Studio => &[Witness, Lightbox, Exit],
-            Porter => &[Timecard, Exit],
-            Suite => &[Vale, Exit],
+            Porter => &[Timecard, Exit, Ammo(Cache::Porter)],
+            Suite => &[Vale, Exit, Ammo(Cache::Suite)],
             Basement => &[Lift, Ledger],
         }
     }
@@ -175,6 +176,26 @@ impl Scene {
     }
 }
 
+// The bottom of each box rests on the furniture. Interaction, the marker
+// and the model all use this same point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cache {
+    Landing,
+    Kells,
+    Porter,
+    Suite,
+}
+impl Cache {
+    pub fn position(self) -> Vec3 {
+        match self {
+            Self::Landing => vec3(4.45, 0.84, 5.42),
+            Self::Kells => vec3(-4.12, 0.64, 5.47),
+            Self::Porter => vec3(2.35, 0.86, 1.08),
+            Self::Suite => vec3(4.36, 0.64, 5.07),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Spot {
     Door,
@@ -194,6 +215,7 @@ pub enum Spot {
     Portrait,
     Vale,
     Ledger,
+    Ammo(Cache),
 }
 impl Spot {
     pub fn at(self) -> Vec2 {
@@ -215,6 +237,10 @@ impl Spot {
             Timecard => CLOCK,
             Vale => VALE,
             Ledger => LEDGER,
+            Ammo(cache) => {
+                let p = cache.position();
+                vec2(p.x, p.z)
+            }
         }
     }
     pub fn height(self) -> f32 {
@@ -228,6 +254,7 @@ impl Spot {
             Exam => 0.83,
             Car => 1.7,
             Directory => 2.36,
+            Ammo(cache) => cache.position().y + 0.66,
             _ => 1.49,
         }
     }
@@ -239,6 +266,7 @@ impl Spot {
             Exit => 1.34,
             Vale => 2.58,
             Exam => 2.08,
+            Ammo(_) => 1.52,
             _ => 1.9,
         }
     }
@@ -278,6 +306,7 @@ impl Spot {
             Portrait => "Study the portrait",
             Vale => "Question Vale",
             Ledger => "Read the ledger",
+            Ammo(_) => "Take 5 rounds",
         }
     }
 }
